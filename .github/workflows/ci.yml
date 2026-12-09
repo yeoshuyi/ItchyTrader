@@ -1,0 +1,37 @@
+# Checks that need no Vivado and no hardware: lint, cocotb simulation and the Python tool tests.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lint-and-sim:
+    runs-on: ubuntu-latest
+    container: verilator/verilator:v5.050
+    env:
+      # cocotb embeds the interpreter, so the venv must use the distro Python and its libpython.
+      UV_PYTHON_PREFERENCE: only-system
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git make python3 libpython3-dev ca-certificates curl >/dev/null
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v6
+      - name: Python environment
+        run: uv sync --locked
+      - name: Lint
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make lint
+      - name: Simulation
+        run: make sim
+      - name: Tool and host software tests
+        run: make test-sw

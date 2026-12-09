@@ -1,4 +1,4 @@
-// Mirrors .githooks/commit-msg (the local source of truth). Used by CI.
+// Conventional Commits rules for commit messages and pull request titles, checked in CI.
 export default {
   extends: ['@commitlint/config-conventional'],
   rules: {

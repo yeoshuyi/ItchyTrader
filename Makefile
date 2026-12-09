@@ -18,6 +18,9 @@ endif
 
 SH_SRC := $(shell git ls-files '*.sh' 2>/dev/null)
 PY_DIRS := $(wildcard tools sw tb)
+# Test folders that exist so far; pytest fails on a missing path.
+SIM_DIRS := $(wildcard tb)
+SW_DIRS := $(wildcard sw tools)
 
 .PHONY: help venv lint lint-py lint-sh sim test-sw hw-scan
 
@@ -44,10 +47,10 @@ lint-sh:
 	@if [ -n "$(SH_SRC)" ]; then .venv/bin/shellcheck $(SH_SRC); fi
 
 sim:
-	$(PYTHON) -m pytest tb
+	$(if $(SIM_DIRS),$(PYTHON) -m pytest $(SIM_DIRS),@echo "sim: no testbenches yet")
 
 test-sw:
-	$(PYTHON) -m pytest sw tools
+	$(if $(SW_DIRS),$(PYTHON) -m pytest $(SW_DIRS),@echo "test-sw: no tests yet")
 
 hw-scan:
 	@$(MAKE) -s -C bsp hw-scan

@@ -1,26 +1,85 @@
-# Bring-up of the low-latency MAC/PCS on the AS02MC04, both SFP cages, near-end PMA loopback.
-# Date      : 2026-12-09
-# Source    : c21cbad plus tests/hw/eth_ll.tcl
-# Bitstream : make eth-ll-bit SYNC_STAGES=2  (WNS 0.546 ns, WHS 0.006 ns, all bus-skew limits met)
-# Command   : make hw-eth-ll SYNC_STAGES=2  (JTAG, volatile configuration only)
+# Bring-up of the low-latency MAC/PCS on the AS02MC04: both SFP cages, near-end PMA loopback.
+# Date    : 2026-12-09
+# Loading : JTAG only (volatile configuration); the configuration flash is not written.
+#
+# Builds (make eth-ll-bit ...): all bus-skew limits met and matched; "settle" is the least routed
+# settling time of a receive clock-crossing pointer bit (scripts/build_eth_ll.tcl, settle.rpt).
+#   variant                      WNS ns  WHS ns  critical  synchroniser   settle ns
+#                                                     CDC  MTBF (Vivado) 
+#   SYNC_STAGES=2 GT_BYPASS=0     0.843   0.005         0  3.39e+56 y         8.859
+#   SYNC_STAGES=1 GT_BYPASS=0     0.748   0.012         6  9.5e+61 y*         3.021
+#   SYNC_STAGES=2 GT_BYPASS=1     0.705   0.004         0  1.8e+59 y          8.826
+# * The single-flop build's critical CDC entries are its own pointer synchronisers, which Vivado
+#   does not recognise (so its MTBF excludes them); docs/latency_budget.md signs them off
+#   from settle.
+
+# make hw-eth-ll SYNC_STAGES=2 GT_BYPASS=0
 BSP: target localhost:3121/xilinx_tcf/Digilent/D306F404ABCD  TCK=6000000 Hz  chain: xcku3p=0x04A63093
-INFO: register block identity                  ok  ID=0x41533032 EXAMPLE=0x4531304c
+INFO: register block identity                  ok  ID=0x41533032 EXAMPLE=0x4531304c (transceiver buffers used)
 INFO: QPLL0 lock, reset done                   ok  STATUS=0x0003f337
 INFO: block lock SFP0 / SFP1                   ok  lock=11
 INFO: no clock-crossing overflow after reset   ok  
-INFO: SFP0 60-byte frames                      ok  tx=42685418 ok=42685418 bad=0 seq=0 (~9.56 Gb/s of frames)
-INFO: SFP1 60-byte frames                      ok  tx=42685418 ok=42685418 bad=0 seq=0 (~9.56 Gb/s of frames)
-INFO: SFP0 61-byte frames                      ok  tx=42684769 ok=42684769 bad=0 seq=0 (~9.68 Gb/s of frames)
-INFO: SFP1 61-byte frames                      ok  tx=42684769 ok=42684769 bad=0 seq=0 (~9.68 Gb/s of frames)
-INFO: SFP0 64-byte frames                      ok  tx=42702738 ok=42702738 bad=0 seq=0 (~10.02 Gb/s of frames)
-INFO: SFP1 64-byte frames                      ok  tx=42702738 ok=42702738 bad=0 seq=0 (~10.02 Gb/s of frames)
-INFO: SFP0 67-byte frames                      ok  tx=39153713 ok=39153713 bad=0 seq=0 (~9.50 Gb/s of frames)
-INFO: SFP1 67-byte frames                      ok  tx=39153713 ok=39153713 bad=0 seq=0 (~9.50 Gb/s of frames)
-INFO: SFP0 1514-byte frames                    ok  tx=2433716 ok=2433716 bad=0 seq=0 (~9.98 Gb/s of frames)
-INFO: SFP1 1514-byte frames                    ok  tx=2433716 ok=2433716 bad=0 seq=0 (~9.98 Gb/s of frames)
-INFO: SFP0 9000-byte frames                    ok  tx=416360 ok=416360 bad=0 seq=0 (~10.02 Gb/s of frames)
-INFO: SFP1 9000-byte frames                    ok  tx=416360 ok=416360 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: SFP0 60-byte frames                      ok  tx=42694171 ok=42694171 bad=0 seq=0 (~9.56 Gb/s of frames)
+INFO: SFP1 60-byte frames                      ok  tx=42694171 ok=42694171 bad=0 seq=0 (~9.56 Gb/s of frames)
+INFO: SFP0 61-byte frames                      ok  tx=42690669 ok=42690669 bad=0 seq=0 (~9.68 Gb/s of frames)
+INFO: SFP1 61-byte frames                      ok  tx=42690669 ok=42690669 bad=0 seq=0 (~9.68 Gb/s of frames)
+INFO: SFP0 64-byte frames                      ok  tx=42684545 ok=42684545 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: SFP1 64-byte frames                      ok  tx=42684545 ok=42684545 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: SFP0 67-byte frames                      ok  tx=39124033 ok=39124033 bad=0 seq=0 (~9.49 Gb/s of frames)
+INFO: SFP1 67-byte frames                      ok  tx=39124033 ok=39124033 bad=0 seq=0 (~9.49 Gb/s of frames)
+INFO: SFP0 1514-byte frames                    ok  tx=2433590 ok=2433590 bad=0 seq=0 (~9.98 Gb/s of frames)
+INFO: SFP1 1514-byte frames                    ok  tx=2433590 ok=2433590 bad=0 seq=0 (~9.98 Gb/s of frames)
+INFO: SFP0 9000-byte frames                    ok  tx=417074 ok=417074 bad=0 seq=0 (~10.04 Gb/s of frames)
+INFO: SFP1 9000-byte frames                    ok  tx=417074 ok=417074 bad=0 seq=0 (~10.04 Gb/s of frames)
 INFO: no clock-crossing overflow under traffic ok  STATUS[19:18]=0
-INFO: SFP0 inverted RX polarity rejected       ok  tx=813971 ok=0 bad=1627942
-INFO: SFP1 inverted RX polarity rejected       ok  tx=813971 ok=0 bad=1627942
+INFO: SFP0 inverted RX polarity rejected       ok  tx=814204 ok=0 bad=1628408
+INFO: SFP1 inverted RX polarity rejected       ok  tx=814204 ok=0 bad=1628408
+PASS: eth_ll
+
+# make hw-eth-ll SYNC_STAGES=1 GT_BYPASS=0
+BSP: target localhost:3121/xilinx_tcf/Digilent/D306F404ABCD  TCK=6000000 Hz  chain: xcku3p=0x04A63093
+INFO: register block identity                  ok  ID=0x41533032 EXAMPLE=0x4531304c (transceiver buffers used)
+INFO: QPLL0 lock, reset done                   ok  STATUS=0x0003f337
+INFO: block lock SFP0 / SFP1                   ok  lock=11
+INFO: no clock-crossing overflow after reset   ok  
+INFO: SFP0 60-byte frames                      ok  tx=42697367 ok=42697367 bad=0 seq=0 (~9.56 Gb/s of frames)
+INFO: SFP1 60-byte frames                      ok  tx=42697367 ok=42697367 bad=0 seq=0 (~9.56 Gb/s of frames)
+INFO: SFP0 61-byte frames                      ok  tx=42675074 ok=42675074 bad=0 seq=0 (~9.67 Gb/s of frames)
+INFO: SFP1 61-byte frames                      ok  tx=42675074 ok=42675074 bad=0 seq=0 (~9.67 Gb/s of frames)
+INFO: SFP0 64-byte frames                      ok  tx=42670407 ok=42670407 bad=0 seq=0 (~10.01 Gb/s of frames)
+INFO: SFP1 64-byte frames                      ok  tx=42670407 ok=42670407 bad=0 seq=0 (~10.01 Gb/s of frames)
+INFO: SFP0 67-byte frames                      ok  tx=39136477 ok=39136477 bad=0 seq=0 (~9.50 Gb/s of frames)
+INFO: SFP1 67-byte frames                      ok  tx=39136477 ok=39136477 bad=0 seq=0 (~9.50 Gb/s of frames)
+INFO: SFP0 1514-byte frames                    ok  tx=2433972 ok=2433972 bad=0 seq=0 (~9.98 Gb/s of frames)
+INFO: SFP1 1514-byte frames                    ok  tx=2433972 ok=2433972 bad=0 seq=0 (~9.98 Gb/s of frames)
+INFO: SFP0 9000-byte frames                    ok  tx=416349 ok=416349 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: SFP1 9000-byte frames                    ok  tx=416349 ok=416349 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: no clock-crossing overflow under traffic ok  STATUS[19:18]=0
+INFO: SFP0 inverted RX polarity rejected       ok  tx=815240 ok=0 bad=1630480
+INFO: SFP1 inverted RX polarity rejected       ok  tx=815240 ok=0 bad=1630480
+PASS: eth_ll
+
+# make hw-eth-ll SYNC_STAGES=2 GT_BYPASS=1
+BSP: target localhost:3121/xilinx_tcf/Digilent/D306F404ABCD  TCK=6000000 Hz  chain: xcku3p=0x04A63093
+INFO: register block identity                  ok  ID=0x41533032 EXAMPLE=0x45313042 (transceiver buffers bypassed)
+INFO: QPLL0 lock, reset done                   ok  STATUS=0x0003f337
+INFO: block lock SFP0 / SFP1                   ok  lock=11
+INFO: no clock-crossing overflow after reset   ok  
+INFO: buffer-bypass alignment after reset      ok  STATUS[22:20]=0
+INFO: SFP0 60-byte frames                      ok  tx=42684745 ok=42684745 bad=0 seq=0 (~9.56 Gb/s of frames)
+INFO: SFP1 60-byte frames                      ok  tx=42684745 ok=42684745 bad=0 seq=0 (~9.56 Gb/s of frames)
+INFO: SFP0 61-byte frames                      ok  tx=42731910 ok=42731910 bad=0 seq=0 (~9.69 Gb/s of frames)
+INFO: SFP1 61-byte frames                      ok  tx=42731910 ok=42731910 bad=0 seq=0 (~9.69 Gb/s of frames)
+INFO: SFP0 64-byte frames                      ok  tx=42692961 ok=42692961 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: SFP1 64-byte frames                      ok  tx=42692961 ok=42692961 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: SFP0 67-byte frames                      ok  tx=39138617 ok=39138617 bad=0 seq=0 (~9.50 Gb/s of frames)
+INFO: SFP1 67-byte frames                      ok  tx=39138617 ok=39138617 bad=0 seq=0 (~9.50 Gb/s of frames)
+INFO: SFP0 1514-byte frames                    ok  tx=2434132 ok=2434132 bad=0 seq=0 (~9.98 Gb/s of frames)
+INFO: SFP1 1514-byte frames                    ok  tx=2434132 ok=2434132 bad=0 seq=0 (~9.98 Gb/s of frames)
+INFO: SFP0 9000-byte frames                    ok  tx=416297 ok=416297 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: SFP1 9000-byte frames                    ok  tx=416297 ok=416297 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: no clock-crossing overflow under traffic ok  STATUS[19:18]=0
+INFO: buffer-bypass alignment under traffic    ok  STATUS[22:20]=0
+INFO: SFP0 inverted RX polarity rejected       ok  tx=816151 ok=0 bad=1632302
+INFO: SFP1 inverted RX polarity rejected       ok  tx=816151 ok=0 bad=1632302
 PASS: eth_ll

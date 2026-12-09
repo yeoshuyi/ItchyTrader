@@ -1,0 +1,56 @@
+"""Lint every RTL module with Verilator (`--lint-only -Wall`), each as its own top level.
+
+Packages are compiled ahead of every module; other modules are found through `-y` on the RTL
+directories. Any warning fails the run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from tb.runner import LINT_CONFIG, RTL, packages, rtl_dirs
+
+
+def modules(rtl: Path = RTL) -> list[Path]:
+    """Every module file under `rtl` (all .sv files except packages)."""
+    return sorted(p for p in rtl.rglob("*.sv") if not p.stem.endswith("_pkg"))
+
+
+def command(module: Path) -> list[str]:
+    """The Verilator lint command for one module file."""
+    cmd = ["verilator", "--lint-only", "-Wall", "--quiet", "--top-module", module.stem]
+    cmd.append(str(LINT_CONFIG))
+    for d in rtl_dirs():
+        cmd += ["-y", str(d)]
+    cmd += [str(p) for p in packages()]
+    cmd.append(str(module))
+    return cmd
+
+
+def lint(module: Path) -> tuple[Path, int, str]:
+    result = subprocess.run(command(module), capture_output=True, text=True, check=False)
+    return module, result.returncode, result.stdout + result.stderr
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("files", nargs="*", type=Path, help="module files (default: all)")
+    args = parser.parse_args(argv)
+    files = [f.resolve() for f in args.files] or modules()
+    failed = 0
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        for module, code, output in pool.map(lint, files):
+            if code != 0:
+                failed += 1
+                print(f"--- {module.relative_to(RTL.parent)}\n{output}", file=sys.stderr)
+    print(f"lint_sv: {len(files) - failed}/{len(files)} modules clean")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

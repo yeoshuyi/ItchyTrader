@@ -1,0 +1,36 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# Simulation and build output
+build/
+sim_build/
+obj_dir/
+results.xml
+*.vcd
+*.fst
+
+# Vivado
+.Xil/
+*.jou
+vivado*.log
+vivado*.str
+hs_err_pid*.log
+usage_statistics_webtalk.*
+
+# Local settings and secrets
+local.mk
+.env
+.env.*
+!.env.example
+
+# Market data captures are licensed and never enter git; point TESTDATA_DIR at them.
+# Small synthetic vectors under testdata/vectors/ are the only committed captures.
+*.pcap
+*.pcapng
+!testdata/vectors/**/*.pcap

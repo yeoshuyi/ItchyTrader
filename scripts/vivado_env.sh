@@ -1,5 +1,5 @@
-#!/usr/bin/env bash
-# Put Vivado 2025.1 on PATH. Source it: `. scripts/vivado_env.sh`.
+# shellcheck shell=bash
+# Put Vivado 2025.1 on PATH. Source it, do not run it: `. scripts/vivado_env.sh`.
 # Uses $VIVADO_SETTINGS when set, otherwise the first settings64.sh found under the usual install roots.
 
 _vivado_settings="${VIVADO_SETTINGS:-}"
@@ -15,7 +15,7 @@ fi
 if [ -z "$_vivado_settings" ] || [ ! -f "$_vivado_settings" ]; then
     echo "vivado_env.sh: Vivado 2025.1 not found; set VIVADO_SETTINGS=<path>/settings64.sh" >&2
     unset _vivado_settings _root
-    return 1 2>/dev/null || exit 1
+    return 1
 fi
 
 # shellcheck source=/dev/null

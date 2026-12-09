@@ -7,16 +7,27 @@ set_false_path -from [get_ports {sfp_mod_abs[*] sfp_los[*] sfp_tx_fault[*]}]
 
 # The system clock, the shared transmit clock and each channel's recovered receive clock are
 # unrelated. Static signals cross through bsp_sync_bit; counters and FIFO pointers are Gray-coded.
+# The system clock is asynchronous to all transceiver clocks, and the two recovered clocks to each
+# other. Between the transmit clock and a recovered clock, the receive clock crossing (eth_rx_cdc)
+# also carries LUTRAM data that the read side uses as soon as the write pointer has crossed,
+# possibly after a single synchroniser flop. Those paths must stay timed, and asynchronous clock
+# groups would override any max delay on them, so every path between the two clocks is bounded to
+# one period instead (as Xilinx's asynchronous FIFO does for its distributed RAM).
 set gt_tx_clk  [get_clocks -of_objects [get_pins -hierarchical -filter {NAME =~ gt_i/* && REF_PIN_NAME == TXOUTCLK}]]
 set gt_rx_clk0 [get_clocks -of_objects [get_pins -filter {REF_PIN_NAME == O} -of_objects [get_cells {gt_i/g_rx_userclk[0].*}]]]
 set gt_rx_clk1 [get_clocks -of_objects [get_pins -filter {REF_PIN_NAME == O} -of_objects [get_cells {gt_i/g_rx_userclk[1].*}]]]
 set_clock_groups -asynchronous \
     -group [get_clocks -include_generated_clocks clk_100m] \
-    -group [get_clocks -include_generated_clocks $gt_tx_clk] \
-    -group [get_clocks -include_generated_clocks $gt_rx_clk0] \
-    -group [get_clocks -include_generated_clocks $gt_rx_clk1]
+    -group [get_clocks -include_generated_clocks [list $gt_tx_clk $gt_rx_clk0 $gt_rx_clk1]]
+set_clock_groups -asynchronous -group $gt_rx_clk0 -group $gt_rx_clk1
+set_max_delay -datapath_only -from $gt_rx_clk0 -to $gt_tx_clk 6.206
+set_max_delay -datapath_only -from $gt_rx_clk1 -to $gt_tx_clk 6.206
+set_max_delay -datapath_only -from $gt_tx_clk -to $gt_rx_clk0 6.206
+set_max_delay -datapath_only -from $gt_tx_clk -to $gt_rx_clk1 6.206
 
 # Gray-coded crossings: every bit of a pointer or counter within one 161 MHz period of the others.
+# The receive FIFO's sources come from the synchroniser's fan-in, because synthesis may merge a
+# pointer's Gray MSB with its binary MSB.
 set_bus_skew -from [get_cells {g_port[0].cdc_tx/src_gray_reg[*]}]  -to [get_cells {g_port[0].cdc_tx/dst_gray_meta_reg[*]}]  5.0
 set_bus_skew -from [get_cells {g_port[0].cdc_ok/src_gray_reg[*]}]  -to [get_cells {g_port[0].cdc_ok/dst_gray_meta_reg[*]}]  5.0
 set_bus_skew -from [get_cells {g_port[0].cdc_bad/src_gray_reg[*]}] -to [get_cells {g_port[0].cdc_bad/dst_gray_meta_reg[*]}] 5.0
@@ -25,7 +36,18 @@ set_bus_skew -from [get_cells {g_port[1].cdc_tx/src_gray_reg[*]}]  -to [get_cell
 set_bus_skew -from [get_cells {g_port[1].cdc_ok/src_gray_reg[*]}]  -to [get_cells {g_port[1].cdc_ok/dst_gray_meta_reg[*]}]  5.0
 set_bus_skew -from [get_cells {g_port[1].cdc_bad/src_gray_reg[*]}] -to [get_cells {g_port[1].cdc_bad/dst_gray_meta_reg[*]}] 5.0
 set_bus_skew -from [get_cells {g_port[1].cdc_seq/src_gray_reg[*]}] -to [get_cells {g_port[1].cdc_seq/dst_gray_meta_reg[*]}] 5.0
-set_bus_skew -from [get_cells {g_port[0].port_i/mac_i/rx_i/cdc_i/wr_gray_reg[*]}] -to [get_cells {g_port[0].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]}] 5.0
-set_bus_skew -from [get_cells {g_port[0].port_i/mac_i/rx_i/cdc_i/rd_gray_reg[*]}] -to [get_cells {g_port[0].port_i/mac_i/rx_i/cdc_i/wr_sync_reg[0][*]}] 5.0
-set_bus_skew -from [get_cells {g_port[1].port_i/mac_i/rx_i/cdc_i/wr_gray_reg[*]}] -to [get_cells {g_port[1].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]}] 5.0
-set_bus_skew -from [get_cells {g_port[1].port_i/mac_i/rx_i/cdc_i/rd_gray_reg[*]}] -to [get_cells {g_port[1].port_i/mac_i/rx_i/cdc_i/wr_sync_reg[0][*]}] 5.0
+set_bus_skew -from [all_fanin -startpoints_only -only_cells -flat [get_pins {g_port[0].port_i/mac_i/rx_i/cdc_i/wr_sync_reg[0][*]/D}]] \
+    -to [get_cells {g_port[0].port_i/mac_i/rx_i/cdc_i/wr_sync_reg[0][*]}] 5.0
+set_bus_skew -from [all_fanin -startpoints_only -only_cells -flat [get_pins {g_port[0].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]/D}]] \
+    -to [get_cells {g_port[0].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]}] 5.0
+set_bus_skew -from [all_fanin -startpoints_only -only_cells -flat [get_pins {g_port[1].port_i/mac_i/rx_i/cdc_i/wr_sync_reg[0][*]/D}]] \
+    -to [get_cells {g_port[1].port_i/mac_i/rx_i/cdc_i/wr_sync_reg[0][*]}] 5.0
+set_bus_skew -from [all_fanin -startpoints_only -only_cells -flat [get_pins {g_port[1].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]/D}]] \
+    -to [get_cells {g_port[1].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]}] 5.0
+
+# The LUTRAM data of the receive clock crossing is read only after its write pointer has crossed
+# through the Gray-coded synchroniser, and the path is bounded to one period above.
+create_waiver -type CDC -id {CDC-1} \
+    -from [get_pins -hierarchical -filter {NAME =~ *cdc_i/mem_reg*/CLK}] \
+    -to [get_pins -hierarchical -filter {NAME =~ *rx_i/deframe_i/*}] \
+    -description {FIFO data: read after its Gray pointer has crossed; max delay one period}

@@ -1,0 +1,11 @@
+`verilator_config
+// FPGA flops power up to their declared initial value; using it instead of a reset is intentional.
+lint_off -rule PROCASSINIT
+// Unused primitive/IP outputs are left explicitly open with `.PORT()`.
+lint_off -rule PINCONNECTEMPTY
+// Loops in shared functions (e.g. CRC) fold away when an instance ties an input to a constant.
+lint_off -rule UNUSEDLOOP
+// The BSP library is linted in its own repository.
+lint_off -file "*/bsp/lib/rtl/*"
+// Every package is compiled with every module, so a module never uses all of a package's items.
+lint_off -rule UNUSEDPARAM -file "*_pkg.sv"

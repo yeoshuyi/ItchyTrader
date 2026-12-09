@@ -16,6 +16,10 @@ from cocotb_tools.runner import get_runner
 ROOT = Path(__file__).resolve().parents[1]
 RTL = ROOT / "rtl"
 BSP_RTL = ROOT / "bsp" / "lib" / "rtl"
+# Board tops instantiate Xilinx primitives and IP cores; simulation and lint use the BSP port stubs,
+# and the BSP example register block the bring-up tops reuse.
+BSP_STUBS = ROOT / "bsp" / "lib" / "lint" / "xilinx_stubs.sv"
+BSP_EXAMPLE_RTL = ROOT / "bsp" / "examples" / "eth_sfp" / "rtl"
 LINT_CONFIG = RTL / "verilator.vlt"
 
 # Packages are compiled first, in this order; any package not listed follows alphabetically.
@@ -25,7 +29,7 @@ PACKAGE_ORDER = ("pkt_pkg",)
 def rtl_dirs() -> list[Path]:
     """Every directory under rtl/ that holds SystemVerilog, then the BSP library."""
     dirs = sorted({p.parent for p in RTL.rglob("*.sv")})
-    return [*dirs, BSP_RTL]
+    return [*dirs, BSP_RTL, BSP_EXAMPLE_RTL]
 
 
 def packages() -> list[Path]:

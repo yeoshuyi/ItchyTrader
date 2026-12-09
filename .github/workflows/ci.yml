@@ -31,6 +31,8 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           make lint
+      - name: Generated files are current
+        run: make gen-check
       - name: Simulation
         run: make sim
       - name: Tool and host software tests

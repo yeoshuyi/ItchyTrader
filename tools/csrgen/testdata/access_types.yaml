@@ -1,0 +1,35 @@
+block: access_types
+description: Self-test block with every access type, parameters and register copies.
+address_bits: 6
+registers:
+  - name: ident
+    offset: 0x00
+    fields:
+      - {name: value, bits: [15, 0], access: const, reset: 0xBEEF}
+      - {name: build, bits: [31, 16], access: const, reset: 0x1234, param: true}
+  - name: mode
+    offset: 0x04
+    fields:
+      - {name: enable, bits: 0, access: rw, reset: 1}
+      - {name: level, bits: [11, 4], access: rw, reset: 0xA5}
+      - {name: busy, bits: 16, access: ro}
+      - {name: errors, bits: [27, 24], access: w1c}
+  - name: command
+    offset: 0x08
+    fields:
+      - {name: opcode, bits: [7, 0], access: wo}
+      - {name: arg, bits: [31, 8], access: wo}
+  - name: lane
+    offset: 0x10
+    count: 3
+    stride: 0x8
+    fields:
+      - {name: limit, bits: [9, 0], access: rw, reset: 100}
+      - {name: hits, bits: [23, 16], access: ro}
+      - {name: drop, bits: 31, access: w1c}
+  - name: credit
+    offset: 0x14
+    count: 3
+    stride: 0x8
+    fields:
+      - {name: value, bits: [15, 0], access: wo}

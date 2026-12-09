@@ -70,3 +70,45 @@ class LaneStream:
 
     def blocks(self) -> list[Block]:
         return [encode(d, c) for d, c in self.words()]
+
+
+@dataclass
+class RxFrame:
+    """A frame recovered from a character stream."""
+
+    data: bytes  # bytes after the SFD up to the terminate, FCS included
+    start_lane: int
+    preamble_ok: bool
+    error: bool  # an error character or a missing terminate inside the frame
+    gap_before: int  # idle/control characters between the previous terminate and this start
+
+
+def parse_chars(chars: list[Char]) -> list[RxFrame]:
+    """Recover frames from an XGMII-style character stream (lane 0 of word 0 first)."""
+    frames: list[RxFrame] = []
+    i, gap = 0, 0
+    while i < len(chars):
+        byte, ctrl = chars[i]
+        if not (ctrl and byte == START):
+            gap += 1
+            i += 1
+            continue
+        start_lane = i % 8
+        pre = bytes(b for b, _ in chars[i + 1 : i + 8])
+        j = i + 8
+        data = bytearray()
+        error = False
+        while j < len(chars) and not chars[j][1]:
+            data.append(chars[j][0])
+            j += 1
+        if j >= len(chars) or chars[j] != (TERM, 1):
+            error = True
+        frames.append(RxFrame(bytes(data), start_lane, pre == PREAMBLE_SFD, error, gap))
+        gap = 0
+        i = j
+    return frames
+
+
+def fcs_ok(data: bytes) -> bool:
+    """Whether the last 4 bytes of `data` are the FCS of the rest."""
+    return len(data) >= 4 and data[-4:] == fcs(data[:-4])

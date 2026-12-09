@@ -70,3 +70,6 @@ with minimum-size frames at line rate (about 143 million frames per variant; ful
   gives an estimated wire-to-wire latency of about 24–26 cycles (150–160 ns) with the one-flop
   synchroniser. The cable self-loop, which also includes the transmit driver and receive front
   end, measures it directly.
+
+The bring-up design and the board tests default to the buffers bypassed and the one-flop
+synchroniser.

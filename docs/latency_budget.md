@@ -65,11 +65,15 @@ Every cycle saved on the trigger path moves the order's end earlier, so it shrin
 
 | Lever | Saves | Cost |
 |---|---|---|
-| One-flop synchroniser (`SYNC_STAGES = 1`) | 1 cycle | built and run on the board; MTBF signed off (below) |
 | Start the preamble on a partial match of the trigger bytes | 1 cycle on lane-0 frames | runt fragments on the wire when the last byte does not match |
-| GTY buffer bypass (TX and RX), `GT_BYPASS = 1` | to be measured on the board | built and run on the board; phase alignment completes cleanly on both cages |
 
-The default for both is chosen from the measured loop latency.
+Two levers are now taken, after measuring them on the board (`docs/mac.md`):
+- **Transceiver buffer bypass** (`GT_BYPASS = 1`): 7.1 cycles (44 ns) less per transmit and
+  receive pair; phase alignment completes cleanly on both cages.
+- **One-flop synchroniser** (`SYNC_STAGES = 1`): 1.0 cycle (6.2 ns) less; MTBF signed off below.
+
+The figures above are fabric only, with the two-flop synchroniser; the board measurements add
+the transceivers.
 
 ## One-flop synchroniser MTBF
 

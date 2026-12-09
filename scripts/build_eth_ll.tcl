@@ -1,13 +1,14 @@
 # Build the bring-up bitstream (top_eth_ll) with the BSP's non-project flow.
 #   vivado -mode batch -source scripts/build_eth_ll.tcl -tclargs <out_dir> [SYNC_STAGES] [GT_BYPASS]
-# GT_BYPASS = 1 builds with the transceiver TX and RX buffers bypassed. Besides the BSP reports,
+# The defaults (SYNC_STAGES 1, GT_BYPASS 1) are the lowest-latency variant: a one-flop receive
+# synchroniser and the transceiver TX and RX buffers bypassed. Besides the BSP reports,
 # writes to <out_dir>: routed.dcp, cdc.rpt, mtbf.rpt (synchroniser MTBF) and settle.rpt.
 
 set root [file normalize [file join [file dirname [info script]] ..]]
 source [file join $root bsp scripts tcl as02mc04_build.tcl]
 set out    [file normalize [lindex $argv 0]]
-set sync   [expr {[llength $argv] > 1 ? [lindex $argv 1] : 2}]
-set bypass [expr {[llength $argv] > 2 ? [lindex $argv 2] : 0}]
+set sync   [expr {[llength $argv] > 1 ? [lindex $argv 1] : 1}]
+set bypass [expr {[llength $argv] > 2 ? [lindex $argv 2] : 1}]
 
 # Metastability settling time of every receive clock-crossing pointer bit: the setup slack of each
 # synchroniser stage, summed along the chain. report_synchronizer_mtbf uses the same quantity but

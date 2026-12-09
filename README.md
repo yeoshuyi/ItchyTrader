@@ -63,9 +63,11 @@ make eth-ll-bit     # bring-up design with the low-latency MAC/PCS on both SFP c
 make hw-eth-ll      # load it and run the link test in transceiver loopback (~1 min)
 ```
 
-`SYNC_STAGES=1` selects the one-flop receive clock-crossing synchroniser and `GT_BYPASS=1` bypasses
-the transceivers' TX and RX buffers; pass the same settings to both targets. Logs from the board are
-kept in `docs/evidence/`.
+By default the transceivers' TX and RX buffers are bypassed and the receive clock crossing uses a
+one-flop synchroniser, the lowest-latency variant measured (`docs/mac.md`). `GT_BYPASS=0` and
+`SYNC_STAGES=2` select the others; pass the same settings to every target. `make
+hw-eth-ll-latency` measures the loop latency through the transceivers. Logs from the board are kept
+in `docs/evidence/`.
 
 ## Test data
 

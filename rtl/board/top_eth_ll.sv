@@ -21,8 +21,8 @@
 `default_nettype none
 
 module top_eth_ll #(
-    parameter int unsigned SYNC_STAGES      = 2,
-    parameter bit          GT_BUFFER_BYPASS = 1'b0
+    parameter int unsigned SYNC_STAGES      = 1,
+    parameter bit          GT_BUFFER_BYPASS = 1'b1
 ) (
     input  wire        clk_100m_p,
     input  wire        clk_100m_n,

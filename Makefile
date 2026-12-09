@@ -34,7 +34,7 @@ help:
 	@echo "make test-sw       host software and tool tests (pytest sw/ tools/)"
 	@echo "make hw-scan       list JTAG cables and find the AS02MC04 (read-only)"
 	@echo "make ooc MOD=<m>   out-of-context place and route of one module at 161.13 MHz"
-	@echo "make eth-ll-bit    build the bring-up bitstream (SYNC_STAGES=1|2, GT_BYPASS=0|1)"
+	@echo "make eth-ll-bit    build the bring-up bitstream (SYNC_STAGES=1|2, GT_BYPASS=1|0)"
 	@echo "make hw-eth-ll     load it over JTAG and run the PMA loopback link test (~1 min)"
 	@echo "make hw-eth-ll-latency  measure loop latency on the board (RESETS=20, ~2 min)"
 	@echo "Variables: TOP=$(TOP) ($(TOPS))  JTAG_SERIAL=$(or $(JTAG_SERIAL),<auto>)"
@@ -85,8 +85,8 @@ ooc:
 		grep -E '^(OOC|ERROR)' vivado.out; exit $$status
 
 # Bring-up bitstream with the low-latency MAC/PCS, one build directory per variant.
-SYNC_STAGES ?= 2
-GT_BYPASS   ?= 0
+SYNC_STAGES ?= 1
+GT_BYPASS   ?= 1
 ETH_LL_OUT  := build/hw/eth_ll_sync$(SYNC_STAGES)$(if $(filter 1,$(GT_BYPASS)),_byp)
 VIVADO_BATCH = . $(VIVADO_SETTINGS) >/dev/null && vivado -mode batch -nojournal -nolog -notrace
 eth-ll-bit:

@@ -22,7 +22,7 @@ PY_DIRS := $(wildcard tools sw tb)
 SIM_DIRS := $(wildcard tb)
 SW_DIRS := $(wildcard sw tools)
 
-.PHONY: help venv lint lint-py lint-sh lint-sv tb-map sim test-sw hw-scan ooc
+.PHONY: help venv lint lint-py lint-sh lint-sv tb-map sim test-sw hw-scan ooc eth-ll-bit hw-eth-ll
 
 help:
 	@echo "make venv          create .venv with the simulation and dev tools (uv sync)"
@@ -31,6 +31,8 @@ help:
 	@echo "make test-sw       host software and tool tests (pytest sw/ tools/)"
 	@echo "make hw-scan       list JTAG cables and find the AS02MC04 (read-only)"
 	@echo "make ooc MOD=<m>   out-of-context place and route of one module at 161.13 MHz"
+	@echo "make eth-ll-bit    build the bring-up bitstream (SYNC_STAGES=1|2, default 2)"
+	@echo "make hw-eth-ll     load it over JTAG and run the PMA loopback link test (~1 min)"
 	@echo "Variables: TOP=$(TOP) ($(TOPS))  JTAG_SERIAL=$(or $(JTAG_SERIAL),<auto>)"
 	@echo "           VIVADO_SETTINGS=$(VIVADO_SETTINGS)"
 
@@ -71,3 +73,17 @@ ooc:
 		vivado -mode batch -nojournal -nolog -notrace -source $(CURDIR)/scripts/ooc_timing.tcl \
 		-tclargs $(MOD) . $(CLOCKS) > vivado.out 2>&1; status=$$?; \
 		grep -E '^(OOC|ERROR)' vivado.out; exit $$status
+
+# Bring-up bitstream with the low-latency MAC/PCS, one build directory per synchroniser depth.
+SYNC_STAGES ?= 2
+ETH_LL_OUT  := build/hw/eth_ll_sync$(SYNC_STAGES)
+VIVADO_BATCH = . $(VIVADO_SETTINGS) >/dev/null && vivado -mode batch -nojournal -nolog -notrace
+eth-ll-bit:
+	@mkdir -p $(ETH_LL_OUT)
+	@cd $(ETH_LL_OUT) && $(VIVADO_BATCH) -source $(CURDIR)/scripts/build_eth_ll.tcl \
+		-tclargs . $(SYNC_STAGES) > vivado.out 2>&1; status=$$?; \
+		grep -E '^(BSP|ETH-LL-BUILD|ERROR|CRITICAL)' vivado.out; exit $$status
+
+hw-eth-ll:
+	@$(VIVADO_BATCH) -source $(CURDIR)/tests/hw/eth_ll.tcl -tclargs $(ETH_LL_OUT)/top_eth_ll.bit 2>&1 \
+		| grep -E '^(INFO: [^[]|PASS|FAIL|BSP)'; exit $${PIPESTATUS[0]}

@@ -53,6 +53,19 @@ Board-specific settings, such as the JTAG cable serial, go in an untracked `loca
 JTAG_SERIAL := <your cable serial>
 ```
 
+## Hardware bring-up
+
+Bitstreams are loaded over JTAG only, so a power cycle restores the board; the configuration flash
+is never written.
+
+```bash
+make eth-ll-bit     # bring-up design with the low-latency MAC/PCS on both SFP cages
+make hw-eth-ll      # load it and run the link test in transceiver loopback (~1 min)
+```
+
+`SYNC_STAGES=1` selects the one-flop receive clock-crossing synchroniser for both targets. Logs
+from the board are kept in `docs/evidence/`.
+
 ## Test data
 
 Market data captures are licensed and are never committed. Point `TESTDATA_DIR` at them. Tests that

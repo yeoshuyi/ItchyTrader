@@ -1,0 +1,26 @@
+# Bring-up of the low-latency MAC/PCS on the AS02MC04, both SFP cages, near-end PMA loopback.
+# Date      : 2026-12-09
+# Source    : c21cbad plus tests/hw/eth_ll.tcl
+# Bitstream : make eth-ll-bit SYNC_STAGES=2  (WNS 0.546 ns, WHS 0.006 ns, all bus-skew limits met)
+# Command   : make hw-eth-ll SYNC_STAGES=2  (JTAG, volatile configuration only)
+BSP: target localhost:3121/xilinx_tcf/Digilent/D306F404ABCD  TCK=6000000 Hz  chain: xcku3p=0x04A63093
+INFO: register block identity                  ok  ID=0x41533032 EXAMPLE=0x4531304c
+INFO: QPLL0 lock, reset done                   ok  STATUS=0x0003f337
+INFO: block lock SFP0 / SFP1                   ok  lock=11
+INFO: no clock-crossing overflow after reset   ok  
+INFO: SFP0 60-byte frames                      ok  tx=42685418 ok=42685418 bad=0 seq=0 (~9.56 Gb/s of frames)
+INFO: SFP1 60-byte frames                      ok  tx=42685418 ok=42685418 bad=0 seq=0 (~9.56 Gb/s of frames)
+INFO: SFP0 61-byte frames                      ok  tx=42684769 ok=42684769 bad=0 seq=0 (~9.68 Gb/s of frames)
+INFO: SFP1 61-byte frames                      ok  tx=42684769 ok=42684769 bad=0 seq=0 (~9.68 Gb/s of frames)
+INFO: SFP0 64-byte frames                      ok  tx=42702738 ok=42702738 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: SFP1 64-byte frames                      ok  tx=42702738 ok=42702738 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: SFP0 67-byte frames                      ok  tx=39153713 ok=39153713 bad=0 seq=0 (~9.50 Gb/s of frames)
+INFO: SFP1 67-byte frames                      ok  tx=39153713 ok=39153713 bad=0 seq=0 (~9.50 Gb/s of frames)
+INFO: SFP0 1514-byte frames                    ok  tx=2433716 ok=2433716 bad=0 seq=0 (~9.98 Gb/s of frames)
+INFO: SFP1 1514-byte frames                    ok  tx=2433716 ok=2433716 bad=0 seq=0 (~9.98 Gb/s of frames)
+INFO: SFP0 9000-byte frames                    ok  tx=416360 ok=416360 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: SFP1 9000-byte frames                    ok  tx=416360 ok=416360 bad=0 seq=0 (~10.02 Gb/s of frames)
+INFO: no clock-crossing overflow under traffic ok  STATUS[19:18]=0
+INFO: SFP0 inverted RX polarity rejected       ok  tx=813971 ok=0 bad=1627942
+INFO: SFP1 inverted RX polarity rejected       ok  tx=813971 ok=0 bad=1627942
+PASS: eth_ll

@@ -23,7 +23,7 @@ SIM_DIRS := $(wildcard tb)
 SW_DIRS := $(wildcard sw tools)
 
 .PHONY: help venv lint lint-py lint-sh lint-sv tb-map gen gen-check sim test-sw hw-scan ooc \
-	eth-ll-bit hw-eth-ll
+	eth-ll-bit hw-eth-ll hw-eth-ll-latency
 
 help:
 	@echo "make venv          create .venv with the simulation and dev tools (uv sync)"
@@ -36,6 +36,7 @@ help:
 	@echo "make ooc MOD=<m>   out-of-context place and route of one module at 161.13 MHz"
 	@echo "make eth-ll-bit    build the bring-up bitstream (SYNC_STAGES=1|2, GT_BYPASS=0|1)"
 	@echo "make hw-eth-ll     load it over JTAG and run the PMA loopback link test (~1 min)"
+	@echo "make hw-eth-ll-latency  measure loop latency on the board (RESETS=20, ~2 min)"
 	@echo "Variables: TOP=$(TOP) ($(TOPS))  JTAG_SERIAL=$(or $(JTAG_SERIAL),<auto>)"
 	@echo "           VIVADO_SETTINGS=$(VIVADO_SETTINGS)"
 
@@ -96,4 +97,9 @@ eth-ll-bit:
 
 hw-eth-ll:
 	@$(VIVADO_BATCH) -source $(CURDIR)/tests/hw/eth_ll.tcl -tclargs $(ETH_LL_OUT)/top_eth_ll.bit 2>&1 \
+		| grep -E '^(INFO: [^[]|PASS|FAIL|BSP)'; exit $${PIPESTATUS[0]}
+
+hw-eth-ll-latency:
+	@$(VIVADO_BATCH) -source $(CURDIR)/tests/hw/eth_ll_latency.tcl \
+		-tclargs $(ETH_LL_OUT)/top_eth_ll.bit 2>&1 \
 		| grep -E '^(INFO: [^[]|PASS|FAIL|BSP)'; exit $${PIPESTATUS[0]}

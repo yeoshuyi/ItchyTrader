@@ -8,8 +8,8 @@ set_false_path -from [get_ports {sfp_mod_abs[*] sfp_los[*] sfp_tx_fault[*]}]
 # The system clock, the shared transmit clock and each channel's recovered receive clock are
 # unrelated. Static signals cross through bsp_sync_bit; counters and FIFO pointers are Gray-coded.
 set gt_tx_clk  [get_clocks -of_objects [get_pins -hierarchical -filter {NAME =~ gt_i/* && REF_PIN_NAME == TXOUTCLK}]]
-set gt_rx_clk0 [get_clocks -of_objects [get_pins -filter {REF_PIN_NAME == O} -of_objects [get_cells {g_rx_userclk[0].*}]]]
-set gt_rx_clk1 [get_clocks -of_objects [get_pins -filter {REF_PIN_NAME == O} -of_objects [get_cells {g_rx_userclk[1].*}]]]
+set gt_rx_clk0 [get_clocks -of_objects [get_pins -filter {REF_PIN_NAME == O} -of_objects [get_cells {gt_i/g_rx_userclk[0].*}]]]
+set gt_rx_clk1 [get_clocks -of_objects [get_pins -filter {REF_PIN_NAME == O} -of_objects [get_cells {gt_i/g_rx_userclk[1].*}]]]
 set_clock_groups -asynchronous \
     -group [get_clocks -include_generated_clocks clk_100m] \
     -group [get_clocks -include_generated_clocks $gt_tx_clk] \

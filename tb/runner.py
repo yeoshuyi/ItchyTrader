@@ -16,9 +16,12 @@ from cocotb_tools.runner import get_runner
 ROOT = Path(__file__).resolve().parents[1]
 RTL = ROOT / "rtl"
 BSP_RTL = ROOT / "bsp" / "lib" / "rtl"
-# Board tops instantiate Xilinx primitives and IP cores; simulation and lint use the BSP port stubs,
-# and the BSP example register block the bring-up tops reuse.
+# Board tops instantiate Xilinx primitives and IP cores. Simulation and lint use port stubs: the
+# BSP's for the primitives and the BSP's IP, ours for this repo's IP. The bring-up tops also reuse
+# the BSP example register block.
 BSP_STUBS = ROOT / "bsp" / "lib" / "lint" / "xilinx_stubs.sv"
+IP_STUBS = ROOT / "tb" / "stubs" / "ip_stubs.sv"
+BOARD_STUBS = (BSP_STUBS, IP_STUBS)
 BSP_EXAMPLE_RTL = ROOT / "bsp" / "examples" / "eth_sfp" / "rtl"
 LINT_CONFIG = RTL / "verilator.vlt"
 

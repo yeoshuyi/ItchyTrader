@@ -31,7 +31,7 @@ help:
 	@echo "make test-sw       host software and tool tests (pytest sw/ tools/)"
 	@echo "make hw-scan       list JTAG cables and find the AS02MC04 (read-only)"
 	@echo "make ooc MOD=<m>   out-of-context place and route of one module at 161.13 MHz"
-	@echo "make eth-ll-bit    build the bring-up bitstream (SYNC_STAGES=1|2, default 2)"
+	@echo "make eth-ll-bit    build the bring-up bitstream (SYNC_STAGES=1|2, GT_BYPASS=0|1)"
 	@echo "make hw-eth-ll     load it over JTAG and run the PMA loopback link test (~1 min)"
 	@echo "Variables: TOP=$(TOP) ($(TOPS))  JTAG_SERIAL=$(or $(JTAG_SERIAL),<auto>)"
 	@echo "           VIVADO_SETTINGS=$(VIVADO_SETTINGS)"
@@ -74,14 +74,15 @@ ooc:
 		-tclargs $(MOD) . $(CLOCKS) > vivado.out 2>&1; status=$$?; \
 		grep -E '^(OOC|ERROR)' vivado.out; exit $$status
 
-# Bring-up bitstream with the low-latency MAC/PCS, one build directory per synchroniser depth.
+# Bring-up bitstream with the low-latency MAC/PCS, one build directory per variant.
 SYNC_STAGES ?= 2
-ETH_LL_OUT  := build/hw/eth_ll_sync$(SYNC_STAGES)
+GT_BYPASS   ?= 0
+ETH_LL_OUT  := build/hw/eth_ll_sync$(SYNC_STAGES)$(if $(filter 1,$(GT_BYPASS)),_byp)
 VIVADO_BATCH = . $(VIVADO_SETTINGS) >/dev/null && vivado -mode batch -nojournal -nolog -notrace
 eth-ll-bit:
 	@mkdir -p $(ETH_LL_OUT)
 	@cd $(ETH_LL_OUT) && $(VIVADO_BATCH) -source $(CURDIR)/scripts/build_eth_ll.tcl \
-		-tclargs . $(SYNC_STAGES) > vivado.out 2>&1; status=$$?; \
+		-tclargs . $(SYNC_STAGES) $(GT_BYPASS) > vivado.out 2>&1; status=$$?; \
 		grep -E '^(BSP|ETH-LL-BUILD|ERROR|CRITICAL)' vivado.out; exit $$status
 
 hw-eth-ll:

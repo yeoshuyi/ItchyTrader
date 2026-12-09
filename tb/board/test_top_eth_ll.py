@@ -12,7 +12,7 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, Timer
 
-from tb.runner import BSP_STUBS, run
+from tb.runner import BOARD_STUBS, run
 
 
 @cocotb.test()
@@ -28,4 +28,4 @@ async def power_on_reset_releases_and_heartbeat_counts(dut: Any) -> None:
 
 
 def test_top_eth_ll() -> None:
-    run("top_eth_ll", __file__, extra_sources=[BSP_STUBS])
+    run("top_eth_ll", __file__, extra_sources=list(BOARD_STUBS))

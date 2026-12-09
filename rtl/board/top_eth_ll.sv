@@ -6,14 +6,19 @@
 // Bring-up design: a link test on both SFP cages of the AS02MC04. Per cage, a frame generator sends
 // through the low-latency MAC/PCS and the GTY, and a checker counts what comes back (transceiver
 // loopback, a cable to the other cage, or a partner NIC). Control and counters use the BSP's
-// eth_sfp_regs map over the JTAG-to-AXI master, with EXAMPLE = "E10L" and two extra STATUS bits:
+// eth_sfp_regs map over the JTAG-to-AXI master, with EXAMPLE = "E10L" (transceiver buffers used) or
+// "E10B" (bypassed), and extra STATUS bits:
 //   STATUS[19:18] receive clock-crossing overflow per port (sticky; must stay 0)
-// Parameters : SYNC_STAGES (receive clock crossing synchroniser depth, 1 or 2)
+//   STATUS[20]    transmit buffer-bypass alignment error (bypass build only; must stay 0)
+//   STATUS[22:21] receive buffer-bypass alignment error per port (bypass build only; must stay 0)
+// Parameters : SYNC_STAGES (receive clock crossing synchroniser depth, 1 or 2),
+//              GT_BUFFER_BYPASS (0 = transceiver TX/RX buffers used, 1 = bypassed)
 
 `default_nettype none
 
 module top_eth_ll #(
-    parameter int unsigned SYNC_STAGES = 2
+    parameter int unsigned SYNC_STAGES      = 2,
+    parameter bit          GT_BUFFER_BYPASS = 1'b0
 ) (
     input  wire        clk_100m_p,
     input  wire        clk_100m_n,
@@ -75,7 +80,9 @@ module top_eth_ll #(
     logic [31:0] rx_bad [2];
     logic [31:0] rx_seq_err [2];
 
-    eth_sfp_regs #(.EXAMPLE(32'h4531_304C)) regs_i (
+    localparam logic [31:0] EXAMPLE = GT_BUFFER_BYPASS ? 32'h4531_3042 : 32'h4531_304C;
+
+    eth_sfp_regs #(.EXAMPLE(EXAMPLE)) regs_i (
         .clk(clk), .rst(rst),
         .s_axil_awaddr(axil_awaddr), .s_axil_awvalid(axil_awvalid), .s_axil_awready(axil_awready),
         .s_axil_wdata(axil_wdata), .s_axil_wstrb(axil_wstrb), .s_axil_wvalid(axil_wvalid),
@@ -93,10 +100,9 @@ module top_eth_ll #(
     wire sfp_refclk;
     IBUFDS_GTE4 ibufds_sfp_ref (.I(sfp_refclk_p), .IB(sfp_refclk_n), .CEB(1'b0), .O(sfp_refclk), .ODIV2());
 
-    wire         tx_clk, tx_clk_active, qpll0_lock, tx_done, rx_done;
-    wire [1:0]   rx_outclk, rx_pma_reset_done, tx_pma_reset_done, gt_power_good;
-    wire [1:0]   rx_clk;
-    logic [1:0]  rx_clk_active;
+    wire         tx_clk, qpll0_lock, tx_done;
+    wire [1:0]   rx_clk, rx_done, gt_power_good;
+    wire [2:0]   align_error;
     wire [127:0] gt_tx_data, gt_rx_data;
     logic [5:0]  gt_loopback;
     logic [1:0]  gt_tx_polarity, gt_rx_polarity;
@@ -107,50 +113,20 @@ module top_eth_ll #(
         assign gt_rx_polarity[1 - p]       = rx_polarity_reg[p];
     end
 
-    gt_sfp gt_i (
-        .gtwiz_userclk_tx_reset_in(!(&tx_pma_reset_done)),
-        .gtwiz_userclk_tx_srcclk_out(), .gtwiz_userclk_tx_usrclk_out(),
-        .gtwiz_userclk_tx_usrclk2_out(tx_clk), .gtwiz_userclk_tx_active_out(tx_clk_active),
-        .gtwiz_userclk_rx_active_in(&rx_clk_active),
-        .gtwiz_reset_clk_freerun_in(clk), .gtwiz_reset_all_in(rst || gt_reset_reg),
-        .gtwiz_reset_tx_pll_and_datapath_in(1'b0), .gtwiz_reset_tx_datapath_in(1'b0),
-        .gtwiz_reset_rx_pll_and_datapath_in(1'b0), .gtwiz_reset_rx_datapath_in(1'b0),
-        .gtwiz_reset_rx_cdr_stable_out(), .gtwiz_reset_tx_done_out(tx_done),
-        .gtwiz_reset_rx_done_out(rx_done),
-        .gtwiz_userdata_tx_in(gt_tx_data), .gtwiz_userdata_rx_out(gt_rx_data),
-        .gtrefclk00_in(sfp_refclk), .qpll0lock_out(qpll0_lock), .qpll0outclk_out(),
-        .qpll0outrefclk_out(),
-        .gtyrxn_in({sfp_rx_n[0], sfp_rx_n[1]}), .gtyrxp_in({sfp_rx_p[0], sfp_rx_p[1]}),
-        .loopback_in(gt_loopback), .rxpolarity_in(gt_rx_polarity), .txpolarity_in(gt_tx_polarity),
-        .rxusrclk_in(rx_clk), .rxusrclk2_in(rx_clk),
-        .gtpowergood_out(gt_power_good),
-        .gtytxn_out({sfp_tx_n[0], sfp_tx_n[1]}), .gtytxp_out({sfp_tx_p[0], sfp_tx_p[1]}),
-        .rxoutclk_out(rx_outclk), .rxpmaresetdone_out(rx_pma_reset_done), .rxprgdivresetdone_out(),
-        .txpmaresetdone_out(tx_pma_reset_done), .txprgdivresetdone_out()
+    gt_sfp_pair #(.BUFFER_BYPASS(GT_BUFFER_BYPASS)) gt_i (
+        .freerun_clk(clk), .reset_all(rst || gt_reset_reg), .refclk(sfp_refclk),
+        .rx_p({sfp_rx_p[0], sfp_rx_p[1]}), .rx_n({sfp_rx_n[0], sfp_rx_n[1]}),
+        .tx_p({sfp_tx_p[0], sfp_tx_p[1]}), .tx_n({sfp_tx_n[0], sfp_tx_n[1]}),
+        .loopback(gt_loopback), .tx_polarity(gt_tx_polarity), .rx_polarity(gt_rx_polarity),
+        .tx_clk(tx_clk), .tx_data(gt_tx_data),
+        .rx_clk(rx_clk), .rx_data(gt_rx_data),
+        .qpll0_lock(qpll0_lock), .tx_done(tx_done), .rx_done(rx_done), .align_error(align_error),
+        .power_good(gt_power_good)
     );
-
-    // Per-channel RX user clocks from the recovered clock, held in reset until the RX PMA is ready.
-    for (genvar g = 0; g < 2; g++) begin : g_rx_userclk
-        BUFG_GT bufg_gt_rx (
-            .I(rx_outclk[g]), .CE(1'b1), .CEMASK(1'b0), .CLR(!rx_pma_reset_done[g]), .CLRMASK(1'b0),
-            .DIV(3'd0), .O(rx_clk[g])
-        );
-        // Asynchronous clear: the recovered clock is stopped (BUFG_GT held in CLR) exactly while
-        // rx_pma_reset_done is low, so a synchronous reset would never act.
-        logic [1:0] active_sr;
-        always_ff @(posedge rx_clk[g] or negedge rx_pma_reset_done[g]) begin
-            if (!rx_pma_reset_done[g]) begin
-                active_sr <= '0;
-            end else begin
-                active_sr <= {active_sr[0], 1'b1};
-            end
-        end
-        assign rx_clk_active[g] = active_sr[1];
-    end
 
     // ------------------------------------------------------------------ Ethernet ports
     logic tx_rst;
-    bsp_sync_bit #(.INIT(1'b1)) sync_tx_rst (.clk(tx_clk), .d(!(tx_done && tx_clk_active)), .q(tx_rst));
+    bsp_sync_bit #(.INIT(1'b1)) sync_tx_rst (.clk(tx_clk), .d(!tx_done), .q(tx_rst));
 
     logic [1:0] block_lock, overflow;
 
@@ -160,7 +136,7 @@ module top_eth_ll #(
         logic        rx_rst, gen_enable, lock_tx, overflow_tx;
         logic [13:0] gen_len;
         logic [31:0] tx_count, ok_count, bad_count, seq_count;
-        bsp_sync_bit #(.INIT(1'b1)) sync_rx_rst (.clk(rx_clk[G]), .d(!rx_done), .q(rx_rst));
+        bsp_sync_bit #(.INIT(1'b1)) sync_rx_rst (.clk(rx_clk[G]), .d(!rx_done[G]), .q(rx_rst));
         bsp_sync_bit sync_gen_en (.clk(tx_clk), .d(gen_enable_reg[p]), .q(gen_enable));
         for (genvar i = 0; i < 14; i++) begin : g_len
             bsp_sync_bit sync_len (.clk(tx_clk), .d(frame_len[i]), .q(gen_len[i]));
@@ -185,20 +161,23 @@ module top_eth_ll #(
     end
 
     // ------------------------------------------------------------------ status and LEDs
-    logic qpll0_lock_s, tx_done_s, rx_done_s;
-    logic [1:0] power_good_s, mod_abs_s, los_s, tx_fault_s;
-    bsp_sync_bit sync_qpll (.clk(clk), .d(qpll0_lock), .q(qpll0_lock_s));
-    bsp_sync_bit sync_txd  (.clk(clk), .d(tx_done),    .q(tx_done_s));
-    bsp_sync_bit sync_rxd  (.clk(clk), .d(rx_done),    .q(rx_done_s));
+    logic qpll0_lock_s, tx_done_s, tx_align_error_s;
+    logic [1:0] rx_done_s, rx_align_error_s, power_good_s, mod_abs_s, los_s, tx_fault_s;
+    bsp_sync_bit sync_qpll  (.clk(clk), .d(qpll0_lock),     .q(qpll0_lock_s));
+    bsp_sync_bit sync_txd   (.clk(clk), .d(tx_done),        .q(tx_done_s));
+    bsp_sync_bit sync_txerr (.clk(clk), .d(align_error[0]), .q(tx_align_error_s));
     for (genvar p = 0; p < 2; p++) begin : g_status
+        bsp_sync_bit sync_rxd   (.clk(clk), .d(rx_done[1 - p]),       .q(rx_done_s[p]));
+        bsp_sync_bit sync_rxerr (.clk(clk), .d(align_error[2 - p]),   .q(rx_align_error_s[p]));
         bsp_sync_bit sync_pg    (.clk(clk), .d(gt_power_good[1 - p]), .q(power_good_s[p]));
-        bsp_sync_bit sync_abs   (.clk(clk), .d(sfp_mod_abs[p]),  .q(mod_abs_s[p]));
-        bsp_sync_bit sync_los   (.clk(clk), .d(sfp_los[p]),      .q(los_s[p]));
-        bsp_sync_bit sync_fault (.clk(clk), .d(sfp_tx_fault[p]), .q(tx_fault_s[p]));
+        bsp_sync_bit sync_abs   (.clk(clk), .d(sfp_mod_abs[p]),       .q(mod_abs_s[p]));
+        bsp_sync_bit sync_los   (.clk(clk), .d(sfp_los[p]),           .q(los_s[p]));
+        bsp_sync_bit sync_fault (.clk(clk), .d(sfp_tx_fault[p]),      .q(tx_fault_s[p]));
     end
 
-    assign status = {12'd0, overflow, tx_fault_s, los_s, mod_abs_s, 2'd0, power_good_s, 2'd0,
-                     block_lock, 1'b0, rx_done_s, tx_done_s, qpll0_lock_s};
+    assign status = {9'd0, rx_align_error_s, tx_align_error_s, overflow, tx_fault_s, los_s,
+                     mod_abs_s, 2'd0, power_good_s, 2'd0, block_lock, 1'b0, &rx_done_s, tx_done_s,
+                     qpll0_lock_s};
 
     logic [26:0] div = '0;
     always_ff @(posedge clk) begin

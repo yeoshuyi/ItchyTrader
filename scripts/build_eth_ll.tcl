@@ -1,26 +1,31 @@
 # Build the bring-up bitstream (top_eth_ll) with the BSP's non-project flow.
-#   vivado -mode batch -source scripts/build_eth_ll.tcl -tclargs <out_dir> [SYNC_STAGES]
-# Besides the BSP reports, writes cdc.rpt and mtbf.rpt (synchroniser MTBF) to <out_dir>.
+#   vivado -mode batch -source scripts/build_eth_ll.tcl -tclargs <out_dir> [SYNC_STAGES] [GT_BYPASS]
+# GT_BYPASS = 1 builds with the transceiver TX and RX buffers bypassed. Besides the BSP reports,
+# writes cdc.rpt and mtbf.rpt (synchroniser MTBF) to <out_dir>.
 
 set root [file normalize [file join [file dirname [info script]] ..]]
 source [file join $root bsp scripts tcl as02mc04_build.tcl]
-set out  [file normalize [lindex $argv 0]]
-set sync [expr {[llength $argv] > 1 ? [lindex $argv 1] : 2}]
+set out    [file normalize [lindex $argv 0]]
+set sync   [expr {[llength $argv] > 1 ? [lindex $argv 1] : 2}]
+set bypass [expr {[llength $argv] > 2 ? [lindex $argv 2] : 0}]
 
 set sources {}
 foreach f [lsort [glob [file join $root rtl l0_eth *.sv]]] { lappend sources $f }
-lappend sources [file join $root rtl board eth_ll_test_port.sv] [file join $root rtl board top_eth_ll.sv]
+foreach m {eth_ll_test_port gt_sfp_pair top_eth_ll} {
+    lappend sources [file join $root rtl board $m.sv]
+}
 foreach m {bsp_sync_bit bsp_cdc_gray_count bsp_crc32_word bsp_eth_pkt_gen bsp_eth_pkt_check} {
     lappend sources [file join $root bsp lib rtl $m.sv]
 }
 lappend sources [file join $root bsp examples eth_sfp rtl eth_sfp_regs.sv]
+set gt_ip [file join $root ip [expr {$bypass ? "gt_sfp_byp.tcl" : "gt_sfp.tcl"}]]
 
 bsp::build -top top_eth_ll \
-    -generics [list SYNC_STAGES=$sync] \
+    -generics [list SYNC_STAGES=$sync GT_BUFFER_BYPASS=$bypass] \
     -sources $sources \
     -xdc {clk_sys clk_sfp_ref sfp_gt sfp_ctrl} \
     -extra_xdc [list [file join $root constraints eth_ll.xdc]] \
-    -ips [list [file join $root bsp examples eth_sfp ip jtag_axi_0.tcl] [file join $root ip gt_sfp.tcl]] \
+    -ips [list [file join $root bsp examples eth_sfp ip jtag_axi_0.tcl] $gt_ip] \
     -out $out
 
 report_cdc -details -file [file join $out cdc.rpt]

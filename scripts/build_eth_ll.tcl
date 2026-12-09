@@ -34,10 +34,13 @@ foreach f [lsort [glob [file join $root rtl l0_eth *.sv]]] { lappend sources $f 
 foreach m {eth_ll_test_port gt_sfp_pair top_eth_ll} {
     lappend sources [file join $root rtl board $m.sv]
 }
+foreach m {csr_axil cdc_hold_bus lat_probe lat_stats lat_meter pkt_inject} {
+    lappend sources [file join $root rtl l3_infra $m.sv]
+}
+lappend sources [file join $root rtl csr eth_ll_csr.sv]
 foreach m {bsp_sync_bit bsp_cdc_gray_count bsp_crc32_word bsp_eth_pkt_gen bsp_eth_pkt_check} {
     lappend sources [file join $root bsp lib rtl $m.sv]
 }
-lappend sources [file join $root bsp examples eth_sfp rtl eth_sfp_regs.sv]
 set gt_ip [file join $root ip [expr {$bypass ? "gt_sfp_byp.tcl" : "gt_sfp.tcl"}]]
 
 bsp::build -top top_eth_ll \

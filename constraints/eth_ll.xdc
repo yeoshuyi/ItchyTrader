@@ -46,8 +46,20 @@ set_bus_skew -from [all_fanin -startpoints_only -only_cells -flat [get_pins {g_p
     -to [get_cells {g_port[1].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]}] 5.0
 
 # The LUTRAM data of the receive clock crossing is read only after its write pointer has crossed
-# through the Gray-coded synchroniser, and the path is bounded to one period above.
+# through the Gray-coded synchroniser, and the path is bounded to one period above. Its readers
+# are the deframer and, through the start-of-frame pulse, the latency probe.
 create_waiver -type CDC -id {CDC-1} \
     -from [get_pins -hierarchical -filter {NAME =~ *cdc_i/mem_reg*/CLK}] \
-    -to [get_pins -hierarchical -filter {NAME =~ *rx_i/deframe_i/*}] \
+    -to [get_pins -hierarchical -filter {NAME =~ *rx_i/deframe_i/* || NAME =~ *meter_i/probe_i/*}] \
     -description {FIFO data: read after its Gray pointer has crossed; max delay one period}
+create_waiver -type CDC -id {CDC-13} \
+    -from [get_pins -hierarchical -filter {NAME =~ *cdc_i/mem_reg*/CLK}] \
+    -to [get_pins -hierarchical -filter {NAME =~ *meter_i/probe_i/*}] \
+    -description {FIFO data: read after its Gray pointer has crossed; max delay one period}
+
+# Each port's latency meter synchronises the probe controls on its own; the two meters need not
+# see a change in the same cycle.
+create_waiver -type CDC -id {CDC-11} \
+    -from [get_pins -hierarchical -filter {NAME =~ regs_i/probe_ctrl_*_reg*/C}] \
+    -to [get_pins -hierarchical -filter {NAME =~ *meter_i/ctrl_i/meta_reg*/D}] \
+    -description {Independent per-port meters; no cycle agreement needed}

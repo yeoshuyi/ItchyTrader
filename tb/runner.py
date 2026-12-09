@@ -57,11 +57,13 @@ def run(
     parameters: Mapping[str, object] | None = None,
     extra_sources: Sequence[Path] = (),
     tag: str = "",
+    plusargs: Sequence[str] = (),
 ) -> None:
     """Build `toplevel` with Verilator and run the cocotb tests in `test_file` against it.
 
     `test_file` is the caller's `__file__`. Other modules are found through `-y` on every RTL
-    directory, so only the top level (plus any `extra_sources`) is passed explicitly.
+    directory, so only the top level (plus any `extra_sources`) is passed explicitly. `tag` keeps
+    builds apart when the same parameters run with different `plusargs`.
     """
     params = dict(parameters or {})
     test_path = Path(test_file).resolve()
@@ -88,5 +90,6 @@ def run(
         build_dir=build_dir,
         waves=waves,
         results_xml=str(build_dir / "results.xml"),
+        plusargs=list(plusargs),
         extra_env={"PYTHONPATH": os.pathsep.join([str(ROOT), os.environ.get("PYTHONPATH", "")])},
     )

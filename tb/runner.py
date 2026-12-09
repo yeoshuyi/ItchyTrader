@@ -44,6 +44,11 @@ def find_module(name: str) -> Path:
     raise FileNotFoundError(f"no {name}.sv under rtl/ or bsp/lib/rtl/")
 
 
+def build_dir_for(toplevel: str, parameters: Mapping[str, object], tag: str = "") -> Path:
+    """The build directory `run()` uses for this top level, parameter set and tag."""
+    return _build_dir(toplevel, parameters, tag)
+
+
 def _build_dir(toplevel: str, parameters: Mapping[str, object], tag: str) -> Path:
     key = repr(sorted(parameters.items())) + tag
     digest = hashlib.sha1(key.encode()).hexdigest()[:10]
@@ -58,12 +63,14 @@ def run(
     extra_sources: Sequence[Path] = (),
     tag: str = "",
     plusargs: Sequence[str] = (),
+    test_filter: str | None = None,
 ) -> None:
     """Build `toplevel` with Verilator and run the cocotb tests in `test_file` against it.
 
     `test_file` is the caller's `__file__`. Other modules are found through `-y` on every RTL
     directory, so only the top level (plus any `extra_sources`) is passed explicitly. `tag` keeps
-    builds apart when the same parameters run with different `plusargs`.
+    builds apart when the same parameters run with different `plusargs`. `test_filter` is a regex
+    on the cocotb test names, for files that hold tests for more than one top level.
     """
     params = dict(parameters or {})
     test_path = Path(test_file).resolve()
@@ -91,5 +98,6 @@ def run(
         waves=waves,
         results_xml=str(build_dir / "results.xml"),
         plusargs=list(plusargs),
+        test_filter=test_filter,
         extra_env={"PYTHONPATH": os.pathsep.join([str(ROOT), os.environ.get("PYTHONPATH", "")])},
     )

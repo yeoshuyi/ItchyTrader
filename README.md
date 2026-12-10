@@ -1,75 +1,193 @@
+<div align="center">
+
 # ItchyTrader
 
-A speculative cut-through tick-to-trade engine for SGX derivatives (Titan) on the Alibaba
-AS02MC04 SmartNIC (Kintex UltraScale+ XCKU3P).
+**A speculative cut-through tick-to-trade engine for SGX derivatives on the Alibaba AS02MC04 SmartNIC**
 
-- **In:** SGX Titan ITCH market data (MoldUDP64 over UDP multicast) on SFP0, 10GBASE-R.
+[![ci](https://img.shields.io/github/actions/workflow/status/yeoshuyi/ItchyTrader/ci.yml?branch=main&label=ci&style=flat-square)](https://github.com/yeoshuyi/ItchyTrader/actions/workflows/ci.yml)
+[![10GBASE-R](https://img.shields.io/badge/ethernet-10GBASE--R-0A7BBB.svg?style=flat-square)](docs/mac.md)
+[![Part XCKU3P](https://img.shields.io/badge/part-XCKU3P--FFVB676-blue.svg?style=flat-square)](https://github.com/yeoshuyi/AS02MC04-BSP)
+[![Vivado 2025.1](https://img.shields.io/badge/Vivado-2025.1-ED1C24.svg?style=flat-square)](#usage)
+[![SystemVerilog](https://img.shields.io/badge/language-SystemVerilog-8A2BE2.svg?style=flat-square)](rtl)
+[![cocotb + Verilator](https://img.shields.io/badge/tests-cocotb%20%2B%20Verilator-2E8B57.svg?style=flat-square)](tb)
+
+[Status](#status) · [Latency](#latency) · [Usage](#usage) · [Layout](#repository-layout) · [Docs](#docs) · [BSP](https://github.com/yeoshuyi/AS02MC04-BSP)
+
+</div>
+
+---
+
+## About
+
+ItchyTrader turns an AS02MC04 (an AMD Kintex UltraScale+ XCKU3P with two SFP28 cages) into a
+tick-to-trade engine for the SGX Titan derivatives platform:
+
+- **In:** Titan ITCH market data (MoldUDP64 over UDP multicast) on SFP0, 10GBASE-R.
 - **Out:** Titan OUCH orders (SoupBinTCP over TCP) on SFP1, 10GBASE-R.
-- **Hot path:** an order frame starts the moment an armed Order Book ID is seen. Rule checks run while
-  the frame is on the wire, and a failed check poisons it with a bad FCS. Sequence numbers, order
-  tokens and arming credits only advance on frames that commit.
+- **Hot path:** an order frame starts leaving the moment an armed Order Book ID is seen. Rule checks
+  run while the frame is on the wire, and a failed check poisons it with a bad FCS, so the exchange
+  drops it. Sequence numbers, order tokens and arming credits only advance on frames that commit.
 - **Host:** owns TCP setup, login and table contents, and drains a fixed-format event log. During
   bring-up it talks to the card over JTAG; PCIe (XDMA) comes later.
 
-The design is built bottom-up from small generic SystemVerilog modules, each with its own cocotb test.
-Exchange-specific knowledge lives only in `proto/*.yaml` and the top layer.
+The design is built bottom-up from small, generic SystemVerilog modules, each with its own cocotb
+test that also asserts its latency in cycles. The Ethernet layer is our own low-latency 10GBASE-R
+MAC/PCS: it hands received bytes to the decision logic as they come off the line, and starts a
+transmit frame before its contents are final.
+
+```mermaid
+flowchart LR
+    sfp0([SFP0<br/>market data]) --> gtrx[GTY RX<br/>buffers bypassed]
+    gtrx --> rxpcs[RX PCS<br/>gearbox · block lock<br/>descrambler]
+    rxpcs --> cdc[66-bit clock<br/>crossing]
+    cdc --> rxmac[RX MAC<br/>deframer · early<br/>lane view]
+    rxmac --> parse[parse · book ID<br/>match]:::planned
+    parse --> risk[risk gate<br/>fire]:::planned
+    rxmac -. FCS verdict .-> risk
+    risk --> txmac[TX MAC<br/>early start · poison]
+    txmac --> txpcs[TX PCS<br/>scrambler · gearbox]
+    txpcs --> gttx[GTY TX<br/>buffers bypassed]
+    gttx --> sfp1([SFP1<br/>orders])
+    classDef planned stroke-dasharray: 5 5
+```
+
+Dashed stages are still to be built.
 
 ## Status
 
-Early development. See the open issues for what is being worked on.
+| Feature | Status | Checked by |
+|---------|:------:|------------|
+| Low-latency RX MAC/PCS: gearbox, block lock, descrambler, 66-bit clock crossing, deframer with an early lane view, side-band FCS verdict | ✅ | simulation, board |
+| Low-latency TX MAC/PCS: start block on demand, cut-through, padding, poisoning with a bad FCS | ✅ | simulation, board |
+| BSP MAC/PCS latency baseline, stage by stage | ✅ | simulation |
+| Tick-to-trade latency harness at the fabric, trigger and wire boundaries | ✅ | simulation (bounds asserted in CI) |
+| Bring-up bitstream: line-rate link test on both cages, 60–9000-byte frames, no loss | ✅ | board, transceiver loopback |
+| Transceiver buffer bypass and one-flop receive synchroniser (MTBF signed off) | ✅ | board |
+| Register generator: YAML to AXI4-Lite block, Python map and cocotb test | ✅ | simulation, board |
+| On-board latency meters, histograms and frame injector | ✅ | board |
+| Wire-to-wire latency on a cable self-loop | 🚧 | waiting for a DAC cable ([#11](https://github.com/yeoshuyi/ItchyTrader/issues/11)) |
+| Protocol field maps and codecs: MoldUDP64, ITCH, SoupBinTCP, OUCH | 📋 | |
+| NIC path: frame mux, host packet rings, L2–L4 parsers | 📋 | |
+| TCP flow hand-off between the host and the card | 📋 | |
+| Feed handler: MoldUDP64 sequencing, ITCH field taps, Order Book ID CAM | 📋 | |
+| Order path: risk gate, order templates, speculative fire and poison | 📋 | |
+| PCIe (XDMA) host channel | 📋 | |
 
-## Layout
+✅ done · 🚧 in progress · 📋 planned.
+Work in progress is tracked in the [issues](https://github.com/yeoshuyi/ItchyTrader/issues).
 
-| Path | Contents |
-|---|---|
-| `bsp/` | Board support package (git submodule): board constraints, Vivado/JTAG scripts, AXI helpers |
-| `rtl/` | SystemVerilog, one module per file, by layer (`l0_eth`, `l1_line`, `l2_pkt`, `l3_infra`, ...) |
-| `tb/` | cocotb testbenches, mirroring `rtl/` one test per module |
-| `proto/` | Protocol field maps: the single source of offsets for RTL and Python |
-| `csr/` | Register maps, generated into SystemVerilog and Python |
-| `constraints/` | Project constraints on top of the BSP board files |
-| `sw/` | Host software (Python) |
-| `tools/` | Generators, replay, mock exchange, synthetic feed |
-| `docs/` | Design notes, latency budget, hardware evidence |
-| `scripts/` | Shell and Tcl helpers |
+## Latency
 
-## Getting started
+All figures are cycles of the 161.13 MHz datapath clock (6.206 ns), with 64 bits per cycle.
 
-Requirements: Verilator 5.x, [uv](https://docs.astral.sh/uv/), GNU Make. For builds and hardware:
-Vivado ML 2025.1 (the free Standard edition covers the XCKU3P) and a JTAG cable.
+**On the board** ([docs/mac.md](docs/mac.md)), from a start block leaving the transmit MAC to the
+same block arriving out of the receive clock crossing, through both transceivers in near-end PMA
+loopback. Each variant was measured over 20 transceiver resets and about 143 million frames.
+
+| Transceiver buffers | Receive synchroniser | Loop latency | Mean |
+|---|---|---|---|
+| used | two flops | 20–23 cycles (124–143 ns) | 134 ns |
+| **bypassed** | **one flop** | **13–14 cycles (81–87 ns)** | **84 ns** |
+
+**In simulation** ([docs/latency_budget.md](docs/latency_budget.md)), the real MAC/PCS RTL on both
+sides with the decision stages modelled register by register (two-flop synchroniser, transceivers
+excluded). The bounds are asserted in CI, so a change that adds a register fails.
+
+| Boundary | Low-latency MAC/PCS | BSP MAC/PCS |
+|---|---|---|
+| Wire to wire in the fabric | 18–20 cycles (112–124 ns) | 34–38 cycles (211–235 ns) |
+| Trigger byte to order start block | 6–7 cycles (37–43 ns) | 22–25 cycles (137–155 ns) |
+
+Adding the measured transceivers to the fabric figure gives an estimated 150–160 ns wire to wire.
+About 11 cycles of that is the 88 bytes up to the trigger byte arriving on the line.
+
+## Usage
+
+You need Verilator 5.x, [uv](https://docs.astral.sh/uv/) and GNU Make. For bitstreams and the
+board: Vivado 2025.1 (the free Standard edition covers the XCKU3P) and a JTAG cable on the board's
+header. The board itself is described in the [AS02MC04 BSP](https://github.com/yeoshuyi/AS02MC04-BSP),
+included here as a submodule.
+
+**1. Set up.**
 
 ```bash
 git clone --recurse-submodules https://github.com/yeoshuyi/ItchyTrader.git
 cd ItchyTrader
-make venv        # Python tools and cocotb in .venv
-make lint
-make sim
-make help        # everything else
+make venv                    # Python tools, cocotb and the test dependencies in .venv
+make help                    # every target and variable
 ```
 
-Board-specific settings, such as the JTAG cable serial, go in an untracked `local.mk`:
-
-```make
-JTAG_SERIAL := <your cable serial>
-```
-
-## Hardware bring-up
-
-Bitstreams are loaded over JTAG only, so a power cycle restores the board; the configuration flash
-is never written.
+**2. Check it without hardware.** This is what CI runs.
 
 ```bash
-make eth-ll-bit     # bring-up design with the low-latency MAC/PCS on both SFP cages
-make hw-eth-ll      # load it and run the link test in transceiver loopback (~1 min)
+make lint                    # Verilator lint, testbench coverage, ruff, mypy, shellcheck
+make gen-check               # generated register files match their YAML
+make sim                     # cocotb testbenches, in parallel
+make test-sw                 # host software and tool tests
 ```
 
-By default the transceivers' TX and RX buffers are bypassed and the receive clock crossing uses a
-one-flop synchroniser, the lowest-latency variant measured (`docs/mac.md`). `GT_BYPASS=0` and
-`SYNC_STAGES=2` select the others; pass the same settings to every target. `make
-hw-eth-ll-latency` measures the loop latency through the transceivers. Logs from the board are kept
-in `docs/evidence/`.
+**3. Build and test on the board.** Bitstreams are loaded over JTAG only, so a power cycle restores
+whatever is in flash; the configuration flash is never written. Put the JTAG cable's serial in an
+untracked `local.mk` (`JTAG_SERIAL := <serial>`; `make hw-scan` lists the cables).
+
+```bash
+make eth-ll-bit              # bring-up bitstream, low-latency MAC/PCS on both cages (~10 min)
+make hw-eth-ll               # load it and run the link test in transceiver loopback (~1 min)
+make hw-eth-ll-latency       # measure the loop latency through the transceivers (~2 min)
+```
+
+The default build bypasses the transceiver buffers and uses the one-flop synchroniser.
+`GT_BYPASS=0` and `SYNC_STAGES=2` select the other variants; pass the same settings to every target.
+Logs from the board are kept in [`docs/evidence/`](docs/evidence).
+
+**4. Change a register map.** Edit `csr/<block>.yaml`, then run `make gen`. It regenerates the
+AXI4-Lite block, the Python map and the block's cocotb test ([docs/registers.md](docs/registers.md)).
+
+## Repository layout
+
+```text
+rtl/
+  l0_eth/        low-latency 10GBASE-R MAC/PCS, receive and transmit
+  l3_infra/      AXI4-Lite front end, latency probes and statistics, frame injector, timestamps
+  common/        shared packages
+  csr/           register blocks generated from csr/
+  board/         board tops and the transceiver wrapper
+tb/              cocotb testbenches, one per module, mirroring rtl/; models in tb/lib/
+csr/             register maps (YAML), the source of rtl/csr/ and sw/hal/regmaps/
+constraints/     timing constraints on top of the BSP board files
+ip/              transceiver wizard configurations
+scripts/         Vivado build and timing scripts
+tests/hw/        board tests, run over JTAG
+sw/hal/          host register access and the generated register maps
+tools/           register generator, SystemVerilog lint, testbench coverage check
+docs/            design notes, latency budget, registers, hardware evidence
+bsp/             AS02MC04 board support package (git submodule)
+```
+
+Every `rtl/**/<name>.sv` has a `tb/**/test_<name>.py`; `make lint` fails if one is missing.
+
+## Docs
+
+| Document | Contents |
+|----------|----------|
+| [mac.md](docs/mac.md) | The BSP MAC/PCS baseline stage by stage, and the loop latency measured on the board |
+| [latency_budget.md](docs/latency_budget.md) | Tick-to-trade budget, where the cycles go, the speculation deadline, one-flop synchroniser MTBF |
+| [registers.md](docs/registers.md) | Register map format, the generator and access from Python |
+| [evidence/](docs/evidence) | Logs from runs on the board |
 
 ## Test data
 
-Market data captures are licensed and are never committed. Point `TESTDATA_DIR` at them. Tests that
-need them are skipped when it is unset; everything else runs on synthetic data.
+Market data captures are licensed and are never committed. Point `TESTDATA_DIR` at them; tests that
+need them are skipped when it is unset, and everything else runs on synthetic data. Orders go to
+the SGX test environment only after a mock exchange, and never to production without sign-off.
+
+## Acknowledgements
+
+- The board support, constraints and Vivado flows come from the
+  [AS02MC04 BSP](https://github.com/yeoshuyi/AS02MC04-BSP), which also credits the community work on
+  this board. Files derived from its Ethernet example keep its MIT licence header and name their
+  source.
+- The MAC/PCS follows IEEE 802.3 clause 49 (64b/66b PCS for 10GBASE-R).
+- Testbenches use [cocotb](https://www.cocotb.org/), [Verilator](https://www.veripool.org/verilator/),
+  and Alex Forencich's [cocotbext-axi](https://github.com/alexforencich/cocotbext-axi) and
+  [cocotbext-eth](https://github.com/alexforencich/cocotbext-eth).

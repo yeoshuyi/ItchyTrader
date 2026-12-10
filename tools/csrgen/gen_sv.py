@@ -15,10 +15,12 @@ from sw.hal.csr import WORD_BITS, Access, Block, Field, Register
 from tools.csrgen.model import CsrError
 from tools.csrgen.naming import (
     AXIL_SIGNALS,
-    FIXED_PORTS,
+    SV_KEYWORDS,
     has_strobe,
+    hit_wire,
+    is_written,
+    module_names,
     param_name,
-    port_names,
     set_port,
     strobe_port,
     value_port,
@@ -44,11 +46,6 @@ def _dims(width: int, count: int) -> str:
 
 def _at(port: str, reg: Register, index: int) -> str:
     return f"{port}[{index}]" if reg.count > 1 else port
-
-
-def _hit(reg: Register, index: int) -> str:
-    suffix = f"_{index}" if reg.count > 1 else ""
-    return f"wr_{reg.name}{suffix}"
 
 
 def _wrapped(lead: str, text: str, indent: str) -> list[str]:
@@ -165,11 +162,11 @@ def _write_logic(block: Block) -> list[str]:
     aw = block.address_bits
     lines: list[str] = []
     for reg in block.registers:
-        written = [f for f in reg.fields if f.access in (Access.RW, Access.W1C, Access.WO)]
-        if not written:
+        if not is_written(reg):
             continue
+        written = [f for f in reg.fields if f.access in (Access.RW, Access.W1C, Access.WO)]
         for i in range(reg.count):
-            hit = _hit(reg, i)
+            hit = hit_wire(reg, i)
             lines += [
                 "",
                 f"{INDENT}// {reg.name}{f'[{i}]' if reg.count > 1 else ''} at "
@@ -253,10 +250,13 @@ def _read_logic(block: Block) -> list[str]:
 
 def generate(block: Block, source: str) -> str:
     """The SystemVerilog source of `<block>_csr`."""
-    ports = port_names(block)
-    clashes = (set(ports) & FIXED_PORTS) | {p for p in ports if ports.count(p) > 1}
+    names = module_names(block)
+    clashes = sorted({n for n in names if names.count(n) > 1})
     if clashes:
-        raise CsrError(f"{source}: port name(s) {sorted(clashes)} clash")
+        raise CsrError(f"{source}: name(s) {clashes} clash in the generated module")
+    keywords = sorted(set(names) & SV_KEYWORDS)
+    if keywords:
+        raise CsrError(f"{source}: name(s) {keywords} are SystemVerilog keywords")
     aw = block.address_bits
     params = [
         f"{INDENT}parameter logic [{f.width - 1}:0] {param_name(r, f)} = "

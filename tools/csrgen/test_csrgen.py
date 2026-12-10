@@ -113,6 +113,50 @@ def test_port_name_clash_is_an_error() -> None:
         gen_sv.generate(block, "demo.yaml")
 
 
+def _wo(name: str, bits: Any) -> dict[str, Any]:
+    return {"name": name, "bits": bits, "access": "wo"}
+
+
+def _param(name: str, bits: Any) -> dict[str, Any]:
+    return {"name": name, "bits": bits, "access": "const", "param": True}
+
+
+@pytest.mark.parametrize(
+    ("registers", "message"),
+    [
+        ([_reg("reg", 0, _rw("wr", 0))], r"reg_wr.*clash"),  # the csr_axil write pulse
+        ([_reg("wmask", 0, _rw("value", 0))], r"wmask.*clash"),  # the byte-strobe mask
+        ([_reg("wr", 0, _rw("foo", 0)), _reg("foo", 4)], r"wr_foo.*clash"),  # a hit wire
+        ([_reg("x_y", 0, _param("value", 0)), _reg("x", 4, _param("y", 0))], r"X_Y.*clash"),
+        ([_reg("output", 0, _rw("value", 0))], r"output.*keyword"),
+        ([_reg("cmd", 0, _wo("go", 0)), _reg("cmd_wr", 4, _rw("value", 0))], r"cmd_wr.*clash"),
+    ],
+)
+def test_names_the_generated_module_cannot_declare_are_errors(
+    registers: list[dict[str, Any]], message: str
+) -> None:
+    block = parse(_block(registers=registers))
+    with pytest.raises(CsrError, match=message):
+        gen_sv.generate(block, "demo.yaml")
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (_block(registers=[_reg("r", -4)]), "negative"),
+        (_with_field(name="index"), "reserved"),
+        (_with_field(name="register"), "reserved"),
+        (_with_field(name="self"), "reserved"),
+        (_with_field(name="lambda"), "reserved"),
+    ],
+)
+def test_parse_rejects_negative_offsets_and_names_the_host_api_uses(
+    data: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(CsrError, match=message):
+        parse(data)
+
+
 def test_sv_declares_ports_parameters_and_decode() -> None:
     block = load(TESTDATA / "access_types.yaml")
     text = gen_sv.generate(block, "access_types.yaml")

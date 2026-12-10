@@ -54,6 +54,11 @@ ignored.
 cycle as the new field values appear. Logic that only needs a command bit should act on that bit
 together with the strobe, so that a write which leaves the bit at 0 does nothing.
 
+Names must give a module that compiles, so `make gen` rejects a block where two ports, parameters
+or internal signals (`reg_*`, `wmask`, `wbits`, `wr_<register>` address hits) would share a name,
+or where a port would be a SystemVerilog keyword. Field names `self`, `register`, `index` and
+Python keywords are reserved by the Python API below.
+
 ## Using a block from Python
 
 ```python

@@ -24,6 +24,7 @@ module parameter with `reset` as its default.
 
 from __future__ import annotations
 
+import keyword
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -37,6 +38,9 @@ _NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _BLOCK_KEYS = {"block", "description", "address_bits", "registers"}
 _REGISTER_KEYS = {"name", "offset", "count", "stride", "description", "fields"}
 _FIELD_KEYS = {"name", "bits", "access", "reset", "param", "description"}
+# Arguments of `CsrBlock.update(register, index, **fields)`: a field with one of these names, or a
+# Python keyword, could not be passed to it.
+_RESERVED_FIELDS = frozenset({"self", "register", "index"})
 MIN_ADDRESS_BITS = 4
 MAX_ADDRESS_BITS = 16
 
@@ -85,6 +89,8 @@ def _field(where: str, data: Any) -> Field:
     _check_keys(where, data, _FIELD_KEYS, {"name", "bits", "access"})
     name = _name(where, data["name"])
     where = f"{where} ({name})"
+    if name in _RESERVED_FIELDS or keyword.iskeyword(name):
+        raise CsrError(f"{where}: field name {name!r} is reserved by the host register API")
     lsb, width = _bits(where, data["bits"])
     try:
         access = Access(data["access"])
@@ -113,6 +119,8 @@ def _register(where: str, data: Any, address_bits: int) -> Register:
     offset = _int(where, data["offset"])
     count = _int(where, data.get("count", 1))
     stride = _int(where, data.get("stride", WORD_BYTES if count > 1 else 0))
+    if offset < 0:
+        raise CsrError(f"{where}: offset {offset} is negative")
     if offset % WORD_BYTES or stride % WORD_BYTES:
         raise CsrError(f"{where}: offset and stride must be multiples of {WORD_BYTES}")
     if count < 1 or (count > 1 and stride < WORD_BYTES):

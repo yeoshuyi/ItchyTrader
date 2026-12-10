@@ -22,11 +22,14 @@ PY_DIRS := $(wildcard tools sw tb)
 SIM_DIRS := $(wildcard tb)
 SW_DIRS := $(wildcard sw tools)
 
-.PHONY: help venv lint lint-py lint-sh lint-sv tb-map sim test-sw hw-scan ooc eth-ll-bit hw-eth-ll
+.PHONY: help venv lint lint-py lint-sh lint-sv tb-map gen gen-check sim test-sw hw-scan ooc \
+	eth-ll-bit hw-eth-ll
 
 help:
 	@echo "make venv          create .venv with the simulation and dev tools (uv sync)"
 	@echo "make lint          Verilator lint, testbench map, ruff, mypy, shellcheck"
+	@echo "make gen           regenerate register blocks and maps from csr/*.yaml"
+	@echo "make gen-check     fail if any generated file differs from its YAML"
 	@echo "make sim           cocotb testbenches (pytest tb/)"
 	@echo "make test-sw       host software and tool tests (pytest sw/ tools/)"
 	@echo "make hw-scan       list JTAG cables and find the AS02MC04 (read-only)"
@@ -54,6 +57,12 @@ lint-py:
 
 lint-sh:
 	@if [ -n "$(SH_SRC)" ]; then .venv/bin/shellcheck $(SH_SRC); fi
+
+gen:
+	$(PYTHON) -m tools.csrgen.csrgen
+
+gen-check:
+	$(PYTHON) -m tools.csrgen.csrgen --check
 
 sim:
 	$(if $(SIM_DIRS),$(PYTHON) -m pytest -n auto $(SIM_DIRS),@echo "sim: no testbenches yet")

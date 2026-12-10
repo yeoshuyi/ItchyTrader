@@ -75,13 +75,16 @@ def run(
     """Build `toplevel` with Verilator and run the cocotb tests in `test_file` against it.
 
     `test_file` is the caller's `__file__`. Other modules are found through `-y` on every RTL
-    directory, so only the top level (plus any `extra_sources`) is passed explicitly. `tag` keeps
+    directory, so only the top level (plus any `extra_sources`) is passed explicitly; a top level
+    generated outside rtl/ is passed as one of `extra_sources`. `tag` keeps
     builds apart when the same parameters run with different `plusargs`. `test_filter` is a regex
     on the cocotb test names, for files that hold tests for more than one top level.
     """
     params = dict(parameters or {})
     test_path = Path(test_file).resolve()
-    sources = [*packages(), *extra_sources, find_module(toplevel)]
+    sources = [*packages(), *extra_sources]
+    if not any(Path(s).stem == toplevel for s in extra_sources):
+        sources.append(find_module(toplevel))
     build_args = [str(LINT_CONFIG), "-Wno-fatal", "--timing"]
     for d in rtl_dirs():
         build_args += ["-y", str(d)]

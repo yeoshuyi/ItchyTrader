@@ -1,0 +1,3 @@
+[submodule "bsp"]
+	path = bsp
+	url = https://github.com/yeoshuyi/AS02MC04-BSP.git

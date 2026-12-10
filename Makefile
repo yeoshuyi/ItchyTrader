@@ -1,9 +1,6 @@
 # Entry points. `make help` lists them.
-#   make TOP=nic|flow|feed|t2t {lint,sim,build,program}
 
 SHELL  := /bin/bash
-TOPS   := nic flow feed t2t
-TOP    ?= nic
 PYTHON ?= .venv/bin/python
 
 # Board-specific settings (for example JTAG_SERIAL) go in an untracked local.mk.
@@ -11,10 +8,6 @@ PYTHON ?= .venv/bin/python
 VIVADO_SETTINGS ?= /tools/Xilinx/2025.1/Vivado/settings64.sh
 JTAG_SERIAL     ?=
 export VIVADO_SETTINGS JTAG_SERIAL
-
-ifeq ($(filter $(TOP),$(TOPS)),)
-$(error TOP must be one of: $(TOPS))
-endif
 
 SH_SRC := $(shell git ls-files '*.sh' 2>/dev/null)
 PY_DIRS := $(wildcard tools sw tb)
@@ -37,7 +30,7 @@ help:
 	@echo "make eth-ll-bit    build the bring-up bitstream (SYNC_STAGES=1|2, GT_BYPASS=1|0)"
 	@echo "make hw-eth-ll     load it over JTAG and run the PMA loopback link test (~1 min)"
 	@echo "make hw-eth-ll-latency  measure loop latency on the board (RESETS=20, ~2 min)"
-	@echo "Variables: TOP=$(TOP) ($(TOPS))  JTAG_SERIAL=$(or $(JTAG_SERIAL),<auto>)"
+	@echo "Variables: JTAG_SERIAL=$(or $(JTAG_SERIAL),<auto>)  SYNC_STAGES=$(SYNC_STAGES)  GT_BYPASS=$(GT_BYPASS)"
 	@echo "           VIVADO_SETTINGS=$(VIVADO_SETTINGS)"
 
 venv:

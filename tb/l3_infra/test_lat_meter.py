@@ -61,6 +61,26 @@ async def measure_read_and_clear(dut: Any) -> None:
         await ClockCycles(dut.host_clk, 1)
     assert int(dut.host_count.value) == 0
     assert int(dut.host_max.value) == 0
+    dut.host_freeze.value = 1
+    for b in (5, 7, 30, BINS - 1):
+        dut.host_bin_sel.value = b
+        await _host_settle(dut)
+        assert int(dut.host_bin_count.value) == 0, f"bin {b} after clear"
+    dut.host_freeze.value = 0
+    # A stop with no start waiting makes the pairs untrustworthy; the host sees it until clear.
+    await FallingEdge(dut.clk)
+    dut.stop.value = 1
+    await FallingEdge(dut.clk)
+    dut.stop.value = 0
+    dut.host_freeze.value = 1
+    await _host_settle(dut)
+    assert int(dut.host_unmatched.value), "unmatched stop reaches the host"
+    dut.host_freeze.value = 0
+    dut.host_clear.value = 1
+    await _host_settle(dut)
+    dut.host_clear.value = 0
+    await _host_settle(dut)
+    assert not int(dut.host_unmatched.value), "clear resets unmatched"
 
 
 def test_lat_meter() -> None:

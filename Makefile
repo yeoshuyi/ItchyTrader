@@ -22,11 +22,11 @@ PY_DIRS := $(wildcard tools sw tb)
 SIM_DIRS := $(wildcard tb)
 SW_DIRS := $(wildcard sw tools)
 
-.PHONY: help venv lint lint-py lint-sh sim test-sw hw-scan
+.PHONY: help venv lint lint-py lint-sh lint-sv tb-map sim test-sw hw-scan
 
 help:
 	@echo "make venv          create .venv with the simulation and dev tools (uv sync)"
-	@echo "make lint          ruff, mypy and shellcheck"
+	@echo "make lint          Verilator lint, testbench map, ruff, mypy, shellcheck"
 	@echo "make sim           cocotb testbenches (pytest tb/)"
 	@echo "make test-sw       host software and tool tests (pytest sw/ tools/)"
 	@echo "make hw-scan       list JTAG cables and find the AS02MC04 (read-only)"
@@ -36,7 +36,13 @@ help:
 venv:
 	uv sync
 
-lint: lint-py lint-sh
+lint: tb-map lint-sv lint-py lint-sh
+
+tb-map:
+	$(PYTHON) -m tools.check_tb_map.check_tb_map
+
+lint-sv:
+	$(PYTHON) -m tools.lint_sv.lint_sv
 
 lint-py:
 	$(PYTHON) -m ruff check .
@@ -47,7 +53,7 @@ lint-sh:
 	@if [ -n "$(SH_SRC)" ]; then .venv/bin/shellcheck $(SH_SRC); fi
 
 sim:
-	$(if $(SIM_DIRS),$(PYTHON) -m pytest $(SIM_DIRS),@echo "sim: no testbenches yet")
+	$(if $(SIM_DIRS),$(PYTHON) -m pytest -n auto $(SIM_DIRS),@echo "sim: no testbenches yet")
 
 test-sw:
 	$(if $(SW_DIRS),$(PYTHON) -m pytest $(SW_DIRS),@echo "test-sw: no tests yet")

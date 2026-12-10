@@ -139,10 +139,17 @@ class CsrBlock:
     def update(self, register: str, index: int = 0, **fields: int) -> None:
         """Write the given fields and keep the other read-write fields as they read back.
 
-        Write-1-to-clear and write-strobe fields that are not given are written as 0, so an update
-        never clears a sticky bit or fires a strobe by accident.
+        Write-1-to-clear and write-only fields that are not given are written as 0, so an update
+        never clears a sticky bit by accident. Every write to a register with write-only fields
+        pulses its `_wr` strobe, so updating one needs at least one of those fields.
         """
         reg = self.block.register(register)
+        strobed = [f.name for f in reg.fields if f.access is Access.WO]
+        if strobed and not set(strobed) & set(fields):
+            raise ValueError(
+                f"{register}: a write pulses its strobe; give {' or '.join(strobed)}, "
+                "or use write()"
+            )
         current = self.read(register, index)
         word = 0
         for f in reg.fields:

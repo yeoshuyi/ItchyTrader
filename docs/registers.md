@@ -70,5 +70,6 @@ regs.update("ctrl", gen_enable=0b11)  # read-modify-write of the read-write fiel
 ok = regs.read("rx_ok", index=1)
 ```
 
-`update` keeps the other read-write fields and writes 0 to write-1-to-clear and write-strobe fields
-it is not given, so it never clears a sticky bit or fires a strobe by accident.
+`update` keeps the other read-write fields and writes 0 to write-1-to-clear and write-only fields it
+is not given, so it never clears a sticky bit by accident. A register with write-only fields pulses
+its strobe on every write, so `update` refuses one unless at least one of those fields is given.

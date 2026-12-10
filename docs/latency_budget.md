@@ -78,16 +78,23 @@ the transceivers.
 ## One-flop synchroniser MTBF
 
 `report_synchronizer_mtbf` only recognises chains of two or more flops, so the one-flop build is
-signed off from its routed settling time instead. The build writes `settle.rpt`: for every pointer
-bit of the receive clock crossing, the setup slack left after the synchroniser flop.
+signed off from its routed settling time instead. For every pointer bit of the receive clock
+crossing, the build writes to `settle.rpt` the time the synchroniser flop's path leaves of the
+clock period. It then computes the MTBF of all the bits together and fails below the requirement
+of 1000 years.
 
-- On the two-flop build this report agrees with Vivado's own settling times to within 0.05 ns.
-- Fitting Vivado's MTBF figures for that build (189 synchronisers) gives the device's
-  metastability constants: a resolution time constant of 52.9 ps, with every row within a factor
-  of 65 of the fit.
-- The one-flop build leaves at least 3.0 ns of settling time on every bit.
-- With every bit toggling at 80 M/s (the fastest pointer bit toggles at half the clock rate), the
-  factor of 65 against us and 0.05 ns taken off every settling time, the two crossings together
-  give an MTBF of 1.2 x 10^15 years, against a requirement of 1000 years.
-- The FIFO's LUTRAM data is read as soon as the pointer has crossed, so that path is held to one
-  clock period by constraint (it routes in about 3 ns).
+- **Constants:** on a two-flop build without the bound below, this report agrees with Vivado's
+  own settling times to within 0.05 ns. Fitting Vivado's MTBF figures for that build's 161 MHz
+  synchronisers (115 rows) gives a resolution time constant of 51.0 ps, with every row within a
+  factor of 74 of the fit. With the bound, Vivado measures the first stage against 3.2 ns instead
+  of the period, so its own settling times come out 3.0 ns short of the real ones (conservative).
+- **Assumptions:** every bit toggles at 80 M/s (the fastest pointer bit toggles at half the clock
+  rate), the factor of 74 counts against us, and 0.05 ns is taken off every settling time.
+- **Settling time is held by constraint.** The path after each first synchroniser flop is bounded
+  to 3.2 ns, which leaves at least 3.0 ns of the 6.206 ns period. Without the bound, placement
+  alone moved the worst bit between builds from 3.02 ns to 2.28 ns, and the MTBF from about 10^12
+  to 10^6 years.
+- **Current default build:** the worst bit has 3.50 ns, and the two crossings together give an
+  MTBF of 3.4 x 10^16 years.
+- **FIFO data:** the LUTRAM data is read as soon as the pointer has crossed, so that path is held
+  to one clock period by constraint (it routes in about 3 ns).

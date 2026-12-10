@@ -69,7 +69,7 @@ module line_hdr_fields
                     ver_ihl     <= lane(tdata, 6);
                 end
                 3'd2: begin
-                    frag_offset <= {lane(tdata, 4)[4:0], lane(tdata, 5)};
+                    frag_offset <= {tdata[32 +: 5], lane(tdata, 5)};  // byte 20, low 5 bits
                     ip_proto    <= lane(tdata, 7);
                 end
                 3'd3: dst_ip_high <= {lane(tdata, 6), lane(tdata, 7)};

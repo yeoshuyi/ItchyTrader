@@ -1,0 +1,99 @@
+# The two-port NIC
+
+`top_nic` turns the AS02MC04 into a two-port 10GbE NIC on the low-latency MAC/PCS:
+- every frame received on either SFP cage reaches the host;
+- every frame the host hands over goes out of the cage it chose.
+
+It is the base the feed handler and the order path build on: their ports into the receive
+classifier and the transmit mux are already in place.
+
+```text
+            ┌──────────────────────────── nic_port (one per cage) ──────────────────────────────┐
+ SFP rx ──► │ MAC/PCS ─► FCS strip ─► classifier ─┬─► host receive ring ──────────────────────► │ ──► host
+            │   (start stamp travels with frame)  └─► hot output (market data, for the hot path) │
+ SFP tx ◄── │ MAC/PCS ◄─ transmit mux ◄─┬─ hot input (orders: priority, early start, may cut)   │
+            │                           └─ host transmit ring ◄─────────────────────────────────│ ◄── host
+            └───────────────────────────────────────────────────────────────────────────────────┘
+```
+
+| Module | What it does |
+|---|---|
+| `rtl/nic/nic_port.sv` | One cage's datapath, as above |
+| `rtl/nic/nic_core.sv` | Both cages, the registers (`csr/nic.yaml`) and the host's AXI-Lite address map |
+| `rtl/board/top_nic.sv` | Adds the transceivers and JTAG-to-AXI (PCIe later) |
+
+## Host address map
+
+The host bus is 32-bit AXI-Lite, in 128 KB windows:
+
+| Address | Contents |
+|---|---|
+| `0x00000` | Registers (`sw/hal/regmaps/nic.py`; the 1 KB block repeats through its window) |
+| `0x20000 + p × 0x80000` | Port `p` receive ring data: slot `s`, word `k` at `8 × (256 s + k)` (read) |
+| `0x40000 + p × 0x80000` | Port `p` receive ring headers: slot `s` at `16 s` (read) |
+| `0x60000 + p × 0x80000` | Port `p` transmit ring data (write) |
+| `0x80000 + p × 0x80000` | Port `p` transmit ring headers (write) |
+
+Each ring has 64 slots of 2 KB. A 64-bit data word or a 128-bit header is written 32 bits at a time,
+low lane first and top lane last. The write lands when its top lane arrives.
+
+## Frame header
+
+| Bits | Field | Meaning |
+|---|---|---|
+| 15:0 | `length` | Frame length in bytes, without the FCS |
+| 16 | `bad` | Received: bad FCS, or the frame was cut short |
+| 17 | `poison` | To send: send it with a bad FCS |
+| 19:18 | `port` | Received: the cage it came from |
+| 127:64 | `ts_sof` | Received: the time its start block arrived, in 161.13 MHz cycles |
+
+## Moving frames
+
+Ring indices count frames and wrap at 128 (twice the slot count), so a full ring and an empty one
+look different. Only ever advance the indices the host owns.
+
+**To receive:**
+1. Read `rx_head[p]`.
+2. For each slot from your tail up to it, read the header, then `ceil(length / 8)` data words.
+3. Write the new tail to `rx_tail[p]`, which frees those slots.
+
+If the ring is full when a frame arrives, the frame is dropped and counted in `rx_drops[p]`. A frame
+longer than 2 KB is dropped and counted in `rx_oversize[p]`.
+
+**To send:**
+1. Check `tx_tail[p]` for free slots.
+2. Write the frame's data words, then its header.
+3. Write the new head to `tx_head[p]`. Several frames can be handed over at once.
+
+The frame goes out with no gap inside it. `tx_tail[p]` shows when its slot is free again. A slot
+with a length of 0, or more than 2 KB, is skipped and counted in `tx_bad[p]`.
+
+`tb/lib/nic.py` does exactly this over AXI-Lite. `tb/nic/test_nic_core.py` uses it for a pcap round
+trip between the two cages.
+
+## Match table
+
+Eight entries, four per port, each with:
+- an enable bit;
+- a value and a mask for the destination MAC, ethertype, IP protocol, destination IP and UDP/TCP
+  destination port;
+- a sink set: bit 0 the host ring, bit 1 the hot output;
+- a mirror bit, which also sends a matching frame to the host.
+
+The lowest matching entry wins. A frame no entry matches goes to the host. With every entry
+disabled, which is the reset state, the NIC delivers everything to the host.
+
+The table crosses into the line clock through per-bit synchronisers. Change an entry while the
+traffic it matches is quiet, or one frame may be routed by a half-written entry.
+
+## Building
+
+```bash
+make nic-bit              # build/hw/nic_sync1_byp/top_nic.bit (SYNC_STAGES, GT_BYPASS as eth-ll-bit)
+```
+
+The build runs the same sign-off checks as the bring-up design:
+- every bus-skew constraint must match its crossing;
+- the receive synchroniser's MTBF must meet the requirement.
+
+Board tests need the card in a PCIe slot and cables to the X520.

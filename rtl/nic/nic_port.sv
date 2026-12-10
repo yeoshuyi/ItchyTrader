@@ -1,0 +1,230 @@
+// One SFP cage's NIC datapath: the low-latency MAC/PCS, and between it and the host rings the
+// receive classifier and the transmit mux.
+//
+//   receive : MAC -> eth_rx_strip_fcs -> line_demux -> sink 0: host_pkt_rx (the host ring)
+//                                                   -> sink 1: hot_rx_* (market data, for the
+//                                                      hot path and the feed copy)
+//   transmit: hot_tx_* (input 0, early start) and host_pkt_tx (input 1) -> line_mux -> MAC
+// Every received frame is stamped with the time its start block arrived (line_ts on the MAC's
+// receive stream, marked by the MAC's sof), and the stamp travels with the frame through the FCS
+// strip (a small queue: the strip keeps frames one to one and in order) and the classifier to the
+// host ring's header. The match table and preempt_en are settings in clk (cross them in first).
+// Parameters : PORT (port number in the ring headers), ENTRIES (match table), SLOTS and SLOT_WORDS
+//              (each host ring), SYNC_STAGES (receive clock crossing)
+// Latency    : not on the hot path except hot_tx (one register stage, see line_mux)
+// Back-press.: hot_tx_tready; none on receive
+// Resources  : the MAC/PCS, line_demux, line_mux, two host rings
+
+`default_nettype none
+
+module nic_port
+    import line_pkg::*;
+    import host_pkt_pkg::*;
+#(
+    parameter logic [1:0]  PORT        = 2'd0,
+    parameter int unsigned ENTRIES     = 4,
+    parameter int unsigned SLOTS       = 64,
+    parameter int unsigned SLOT_WORDS  = 256,
+    parameter int unsigned SYNC_STAGES = 2,
+    localparam int unsigned IW         = $clog2(SLOTS),
+    localparam int unsigned AW         = IW + $clog2(SLOT_WORDS)
+) (
+    // ------------------------------------------------------------------ line side (clk)
+    input  wire                        clk,
+    input  wire                        rst,
+    input  wire                        rx_clk,
+    input  wire                        rx_rst,
+    input  wire  [63:0]                serdes_rx_data,
+    output logic [63:0]                serdes_tx_data,
+    input  wire  [63:0]                now,
+
+    input  match_entry_t [ENTRIES-1:0] entries,
+    input  wire                        preempt_en,
+
+    output logic [63:0]                hot_rx_tdata,
+    output logic [7:0]                 hot_rx_tkeep,
+    output logic                       hot_rx_tvalid,
+    output logic                       hot_rx_tlast,
+    output logic                       hot_rx_tuser,
+    output logic [63:0]                hot_rx_ts,
+
+    input  wire  [63:0]                hot_tx_tdata,
+    input  wire  [7:0]                 hot_tx_tkeep,
+    input  wire                        hot_tx_tvalid,
+    output logic                       hot_tx_tready,
+    input  wire                        hot_tx_tlast,
+    input  wire                        hot_tx_tuser,
+    input  wire                        hot_tx_tstart,
+    output logic                       hot_tx_started,
+
+    output logic                       block_lock,
+    output logic                       cdc_overflow,
+    output logic                       demux_overflow,
+    output logic [31:0]                preemptions,
+
+    // ------------------------------------------------------------------ host side (host_clk)
+    input  wire                        host_clk,
+    input  wire                        host_rst,
+    input  wire                        rx_rd_en,
+    input  wire  [AW-1:0]              rx_rd_addr,
+    output logic [63:0]                rx_rd_data,
+    input  wire                        rx_hdr_rd_en,
+    input  wire  [IW-1:0]              rx_hdr_rd_addr,
+    output pkt_hdr_t                   rx_hdr_rd_data,
+    output logic [IW:0]                rx_head,
+    input  wire  [IW:0]                rx_tail,
+    output logic [31:0]                rx_drops,
+    output logic [31:0]                rx_oversize,
+    input  wire                        tx_wr_en,
+    input  wire  [AW-1:0]              tx_wr_addr,
+    input  wire  [63:0]                tx_wr_data,
+    input  wire                        tx_hdr_wr_en,
+    input  wire  [IW-1:0]              tx_hdr_wr_addr,
+    input  pkt_hdr_t                   tx_hdr_wr_data,
+    input  wire  [IW:0]                tx_head,
+    output logic [IW:0]                tx_tail,
+    output logic [31:0]                tx_bad_frames
+);
+
+    // ------------------------------------------------------------------ MAC/PCS
+    logic [63:0] mac_rx_tdata, tx_tdata;
+    logic [7:0]  mac_rx_tkeep, tx_tkeep;
+    logic        mac_rx_tvalid, mac_rx_tlast, mac_rx_tuser, fcs_valid, fcs_bad, sof;
+    logic        tx_tvalid, tx_tready, tx_tlast, tx_tuser, tx_tstart, tx_started, tx_aborted;
+
+    eth_mac_pcs_ll #(.SYNC_STAGES(SYNC_STAGES)) mac_i (
+        .clk(clk), .rst(rst), .rx_clk(rx_clk), .rx_rst(rx_rst),
+        .serdes_rx_data(serdes_rx_data), .serdes_tx_data(serdes_tx_data),
+        .block_lock(block_lock), .cdc_overflow(cdc_overflow), .sof(sof), .bad_block(),
+        .early_valid(), .early_bytes(), .early_prev(), .early_blk(), .early_shift(),
+        .early_last(), .early_n(),
+        .m_axis_rx_tdata(mac_rx_tdata), .m_axis_rx_tkeep(mac_rx_tkeep),
+        .m_axis_rx_tvalid(mac_rx_tvalid), .m_axis_rx_tlast(mac_rx_tlast),
+        .m_axis_rx_tuser(mac_rx_tuser), .fcs_valid(fcs_valid), .fcs_bad(fcs_bad),
+        .s_axis_tx_tdata(tx_tdata), .s_axis_tx_tkeep(tx_tkeep), .s_axis_tx_tvalid(tx_tvalid),
+        .s_axis_tx_tready(tx_tready), .s_axis_tx_tlast(tx_tlast), .s_axis_tx_tuser(tx_tuser),
+        .s_axis_tx_tstart(tx_tstart), .tx_start_ready(), .tx_started(tx_started),
+        .tx_aborted(tx_aborted)
+    );
+
+    // ------------------------------------------------------------------ receive
+    // Stamp each frame at its start block, and carry the stamp to the frame's first stripped beat.
+    logic        mac_first;
+    logic [63:0] mac_ts;
+
+    line_ts #(.TS_W(64), .USE_MARK(1'b1)) ts_i (
+        .clk(clk), .rst(rst), .now(now), .mark(sof), .tvalid(mac_rx_tvalid), .tready(1'b1),
+        .tlast(mac_rx_tlast), .first(mac_first), .ts_sof(mac_ts)
+    );
+
+    logic [63:0] rx_tdata;
+    logic [7:0]  rx_tkeep;
+    logic        rx_tvalid, rx_tlast, rx_tuser, rx_in_frame;
+    logic [63:0] rx_ts;
+    logic        ts_empty, ts_full, ts_overflow;
+
+    eth_rx_strip_fcs strip_i (
+        .clk(clk), .rst(rst),
+        .s_axis_tdata(mac_rx_tdata), .s_axis_tkeep(mac_rx_tkeep), .s_axis_tvalid(mac_rx_tvalid),
+        .s_axis_tlast(mac_rx_tlast), .s_axis_tuser(mac_rx_tuser), .fcs_valid(fcs_valid),
+        .fcs_bad(fcs_bad),
+        .m_axis_tdata(rx_tdata), .m_axis_tkeep(rx_tkeep), .m_axis_tvalid(rx_tvalid),
+        .m_axis_tlast(rx_tlast), .m_axis_tuser(rx_tuser)
+    );
+
+    wire rx_first = rx_tvalid && !rx_in_frame;
+
+    fifo_sync #(.WIDTH(64), .DEPTH(4)) stamps_i (
+        .clk(clk), .rst(rst), .wr_en(mac_rx_tvalid && mac_first), .wr_data(mac_ts),
+        .full(ts_full), .overflow(ts_overflow), .rd_en(rx_first), .rd_data(rx_ts),
+        .empty(ts_empty), .count()
+    );
+
+    always_ff @(posedge clk) begin
+        if (rx_tvalid) rx_in_frame <= !rx_tlast;
+        if (rst) rx_in_frame <= 1'b0;
+    end
+
+    logic [63:0] cls_tdata;
+    logic [7:0]  cls_tkeep;
+    logic [1:0]  cls_tvalid;
+    logic        cls_tlast, cls_tuser, cls_overflow;
+    logic [63:0] cls_ts;
+
+    line_demux #(.ENTRIES(ENTRIES), .SINKS(2), .HOST_SINK(0), .META_W(64)) demux_i (
+        .clk(clk), .rst(rst), .entries(entries),
+        .s_axis_tdata(rx_tdata), .s_axis_tkeep(rx_tkeep), .s_axis_tvalid(rx_tvalid),
+        .s_axis_tlast(rx_tlast), .s_axis_tuser(rx_tuser), .s_meta(rx_ts),
+        .m_axis_tdata(cls_tdata), .m_axis_tkeep(cls_tkeep), .m_axis_tvalid(cls_tvalid),
+        .m_axis_tlast(cls_tlast), .m_axis_tuser(cls_tuser), .m_class(), .m_meta(cls_ts),
+        .overflow(cls_overflow)
+    );
+
+    // Sticky and registered: the flag crosses to the host through a synchroniser, which a one-cycle
+    // pulse could slip past and which must see no logic in front of it.
+    logic stamps_lost;
+    always_ff @(posedge clk) begin
+        if (ts_overflow) stamps_lost <= 1'b1;
+        demux_overflow <= cls_overflow || stamps_lost;
+        if (rst) begin
+            stamps_lost    <= 1'b0;
+            demux_overflow <= 1'b0;
+        end
+    end
+    assign hot_rx_tdata   = cls_tdata;
+    assign hot_rx_tkeep   = cls_tkeep;
+    assign hot_rx_tvalid  = cls_tvalid[1];
+    assign hot_rx_tlast   = cls_tlast;
+    assign hot_rx_tuser   = cls_tuser;
+    assign hot_rx_ts      = cls_ts;
+
+    host_pkt_rx #(.SLOTS(SLOTS), .SLOT_WORDS(SLOT_WORDS)) host_rx_i (
+        .clk(clk), .rst(rst), .port(PORT), .ts_sof(cls_ts),
+        .s_axis_tdata(cls_tdata), .s_axis_tkeep(cls_tkeep), .s_axis_tvalid(cls_tvalid[0]),
+        .s_axis_tlast(cls_tlast), .s_axis_tuser(cls_tuser),
+        .host_clk(host_clk), .host_rst(host_rst),
+        .host_rd_en(rx_rd_en), .host_rd_addr(rx_rd_addr), .host_rd_data(rx_rd_data),
+        .host_hdr_rd_en(rx_hdr_rd_en), .host_hdr_rd_addr(rx_hdr_rd_addr),
+        .host_hdr_rd_data(rx_hdr_rd_data), .host_head(rx_head), .host_tail(rx_tail),
+        .host_drops(rx_drops), .host_oversize(rx_oversize)
+    );
+
+    // ------------------------------------------------------------------ transmit
+    logic [63:0] host_tx_tdata;
+    logic [7:0]  host_tx_tkeep;
+    logic        host_tx_tvalid, host_tx_tready, host_tx_tlast, host_tx_tuser;
+
+    host_pkt_tx #(.SLOTS(SLOTS), .SLOT_WORDS(SLOT_WORDS)) host_tx_i (
+        .host_clk(host_clk), .host_rst(host_rst),
+        .host_wr_en(tx_wr_en), .host_wr_addr(tx_wr_addr), .host_wr_data(tx_wr_data),
+        .host_hdr_wr_en(tx_hdr_wr_en), .host_hdr_wr_addr(tx_hdr_wr_addr),
+        .host_hdr_wr_data(tx_hdr_wr_data), .host_head(tx_head), .host_tail(tx_tail),
+        .host_bad_frames(tx_bad_frames),
+        .clk(clk), .rst(rst),
+        .m_axis_tdata(host_tx_tdata), .m_axis_tkeep(host_tx_tkeep),
+        .m_axis_tvalid(host_tx_tvalid), .m_axis_tready(host_tx_tready),
+        .m_axis_tlast(host_tx_tlast), .m_axis_tuser(host_tx_tuser)
+    );
+
+    logic [1:0] mux_tready;
+
+    line_mux #(.N(2)) mux_i (
+        .clk(clk), .rst(rst), .preempt_en(preempt_en),
+        .s_axis_tdata({host_tx_tdata, hot_tx_tdata}), .s_axis_tkeep({host_tx_tkeep, hot_tx_tkeep}),
+        .s_axis_tvalid({host_tx_tvalid, hot_tx_tvalid}), .s_axis_tready(mux_tready),
+        .s_axis_tlast({host_tx_tlast, hot_tx_tlast}), .s_axis_tuser({host_tx_tuser, hot_tx_tuser}),
+        .s0_tstart(hot_tx_tstart), .s0_started(hot_tx_started),
+        .m_axis_tdata(tx_tdata), .m_axis_tkeep(tx_tkeep), .m_axis_tvalid(tx_tvalid),
+        .m_axis_tready(tx_tready), .m_axis_tlast(tx_tlast), .m_axis_tuser(tx_tuser),
+        .m_axis_tstart(tx_tstart), .m_started(tx_started), .m_aborted(tx_aborted),
+        .stall_cycles(), .preemptions(preemptions)
+    );
+
+    assign hot_tx_tready  = mux_tready[0];
+    assign host_tx_tready = mux_tready[1];
+
+    wire unused_ok = &{1'b0, ts_full, ts_empty, 1'b0};
+
+endmodule
+
+`default_nettype wire

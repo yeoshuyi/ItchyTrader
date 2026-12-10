@@ -1,0 +1,138 @@
+protocol: sgx_titan_itch
+description: >-
+  SGX Titan market data (ITCH, Genium INET data types), carried in MoldUDP64 message blocks. The
+  hot path taps the Order Book ID, side, quantity and price; the host builds the order book from
+  every message.
+status: unverified
+source: >-
+  SGX Titan ITCH & GLIMPSE Protocol Specification (layouts are the Genium INET baseline until
+  checked)
+messages:
+  - name: seconds
+    type: T
+    description: Unix time in seconds; later messages carry nanoseconds since this second.
+    fields:
+      - {name: second, offset: 1, size: 4, kind: uint}
+
+  - name: system_event
+    type: S
+    description: Start or end of a market session or of messages.
+    fields:
+      - {name: timestamp_ns, offset: 1, size: 4, kind: uint}
+      - {name: event_code, offset: 5, size: 1, kind: alpha}
+
+  - name: order_book_directory
+    type: R
+    description: One instrument (order book) and how to read its prices and quantities.
+    fields:
+      - {name: timestamp_ns, offset: 1, size: 4, kind: uint}
+      - {name: order_book_id, offset: 5, size: 4, kind: uint}
+      - {name: symbol, offset: 9, size: 32, kind: alpha}
+      - {name: long_name, offset: 41, size: 32, kind: alpha}
+      - {name: isin, offset: 73, size: 12, kind: alpha}
+      - {name: financial_product, offset: 85, size: 1, kind: uint}
+      - {name: trading_currency, offset: 86, size: 3, kind: alpha}
+      - {name: decimals_in_price, offset: 89, size: 2, kind: uint}
+      - {name: decimals_in_nominal_value, offset: 91, size: 2, kind: uint}
+      - {name: odd_lot_size, offset: 93, size: 4, kind: uint}
+      - {name: round_lot_size, offset: 97, size: 4, kind: uint}
+      - {name: block_lot_size, offset: 101, size: 4, kind: uint}
+      - {name: nominal_value, offset: 105, size: 8, kind: uint}
+      - {name: number_of_legs, offset: 113, size: 1, kind: uint}
+      - {name: underlying_order_book_id, offset: 114, size: 4, kind: uint}
+      - {name: strike_price, offset: 118, size: 4, kind: int, none: 0x80000000}
+      - {name: expiration_date, offset: 122, size: 4, kind: uint, description: YYYYMMDD.}
+      - {name: decimals_in_strike_price, offset: 126, size: 2, kind: uint}
+      - {name: put_or_call, offset: 128, size: 1, kind: uint}
+      - {name: ranking_type, offset: 129, size: 1, kind: uint}
+
+  - name: order_book_state
+    type: O
+    description: Trading state of an order book; the host disarms books not in continuous trading.
+    fields:
+      - {name: timestamp_ns, offset: 1, size: 4, kind: uint}
+      - {name: order_book_id, offset: 5, size: 4, kind: uint}
+      - {name: state_name, offset: 9, size: 20, kind: alpha}
+
+  - name: add_order
+    type: A
+    description: A new visible order.
+    fields:
+      - {name: timestamp_ns, offset: 1, size: 4, kind: uint}
+      - {name: order_id, offset: 5, size: 8, kind: uint, description: Unique per order book and side.}
+      - {name: order_book_id, offset: 13, size: 4, kind: uint}
+      - {name: side, offset: 17, size: 1, kind: alpha, description: B (buy) or S (sell).}
+      - {name: order_book_position, offset: 18, size: 4, kind: uint, description: Rank at its price.}
+      - {name: quantity, offset: 22, size: 8, kind: uint}
+      - name: price
+        offset: 30
+        size: 4
+        kind: int
+        none: 0x80000000
+        description: Decimals from the order book directory; 0x80000000 means no price.
+      - {name: order_attributes, offset: 34, size: 2, kind: uint}
+      - {name: lot_type, offset: 36, size: 1, kind: uint}
+      - {name: ranking_time, offset: 37, size: 8, kind: uint}
+
+  - name: order_executed
+    type: E
+    description: Part or all of an order traded at its own price.
+    fields:
+      - {name: timestamp_ns, offset: 1, size: 4, kind: uint}
+      - {name: order_id, offset: 5, size: 8, kind: uint}
+      - {name: order_book_id, offset: 13, size: 4, kind: uint}
+      - {name: side, offset: 17, size: 1, kind: alpha}
+      - {name: executed_quantity, offset: 18, size: 8, kind: uint}
+      - {name: match_id, offset: 26, size: 8, kind: uint}
+      - {name: combo_group_id, offset: 34, size: 4, kind: uint}
+      - {name: reserved_1, offset: 38, size: 7, kind: alpha}
+      - {name: reserved_2, offset: 45, size: 7, kind: alpha}
+
+  - name: order_executed_with_price
+    type: C
+    description: Part or all of an order traded at a price other than its own.
+    fields:
+      - {name: timestamp_ns, offset: 1, size: 4, kind: uint}
+      - {name: order_id, offset: 5, size: 8, kind: uint}
+      - {name: order_book_id, offset: 13, size: 4, kind: uint}
+      - {name: side, offset: 17, size: 1, kind: alpha}
+      - {name: executed_quantity, offset: 18, size: 8, kind: uint}
+      - {name: match_id, offset: 26, size: 8, kind: uint}
+      - {name: combo_group_id, offset: 34, size: 4, kind: uint}
+      - {name: reserved_1, offset: 38, size: 7, kind: alpha}
+      - {name: reserved_2, offset: 45, size: 7, kind: alpha}
+      - {name: trade_price, offset: 52, size: 4, kind: int}
+      - {name: occurred_at_cross, offset: 56, size: 1, kind: alpha}
+      - {name: printable, offset: 57, size: 1, kind: alpha}
+
+  - name: order_delete
+    type: D
+    description: An order left the book.
+    fields:
+      - {name: timestamp_ns, offset: 1, size: 4, kind: uint}
+      - {name: order_id, offset: 5, size: 8, kind: uint}
+      - {name: order_book_id, offset: 13, size: 4, kind: uint}
+      - {name: side, offset: 17, size: 1, kind: alpha}
+
+  - name: trade
+    type: P
+    description: A trade with no visible order in the book (for example a cross).
+    fields:
+      - {name: timestamp_ns, offset: 1, size: 4, kind: uint}
+      - {name: match_id, offset: 5, size: 8, kind: uint}
+      - {name: combo_group_id, offset: 13, size: 4, kind: uint}
+      - {name: side, offset: 17, size: 1, kind: alpha}
+      - {name: quantity, offset: 18, size: 8, kind: uint}
+      - {name: order_book_id, offset: 26, size: 4, kind: uint}
+      - {name: trade_price, offset: 30, size: 4, kind: int}
+      - {name: reserved_1, offset: 34, size: 7, kind: alpha}
+      - {name: reserved_2, offset: 41, size: 7, kind: alpha}
+      - {name: printable, offset: 48, size: 1, kind: alpha}
+      - {name: occurred_at_cross, offset: 49, size: 1, kind: alpha}
+
+  - name: end_of_snapshot
+    type: G
+    description: >-
+      GLIMPSE only: the snapshot is complete; the live feed continues from this sequence number.
+    fields:
+      - {name: sequence_number, offset: 1, size: 20, kind: numeric}

@@ -66,12 +66,15 @@ Dashed stages are still to be built.
 | Register generator: YAML to AXI4-Lite block, Python map and cocotb test | ✅ | simulation, board |
 | On-board latency meters, histograms and frame injector | ✅ | board |
 | Wire-to-wire latency on a cable self-loop | 🚧 | waiting for a DAC cable ([#11](https://github.com/yeoshuyi/ItchyTrader/issues/11)) |
-| Protocol field maps and codecs: MoldUDP64, ITCH, SoupBinTCP, OUCH | 📋 | |
+| Protocol layouts (MoldUDP64, ITCH, SoupBinTCP, OUCH) generated into RTL offsets and Python tables | 🚧 | unit tests; layouts still to be checked against the SGX specifications |
+| Protocol codecs and a synthetic SGX market-data feed | 📋 | |
+| Host order book, built from the copy of the feed the card forwards | 📋 | |
+| Strategy rules: host logic arms the FPGA with instruments, limits and credits | 📋 | |
 | NIC path: frame mux, host packet rings, L2–L4 parsers | 📋 | |
 | TCP flow hand-off between the host and the card | 📋 | |
 | Feed handler: MoldUDP64 sequencing, ITCH field taps, Order Book ID CAM | 📋 | |
 | Order path: risk gate, order templates, speculative fire and poison | 📋 | |
-| PCIe (XDMA) host channel | 📋 | |
+| PCIe (XDMA) host channel for the feed copy and logs at line rate | 📋 | |
 
 ✅ done · 🚧 in progress · 📋 planned.
 Work in progress is tracked in the [issues](https://github.com/yeoshuyi/ItchyTrader/issues).
@@ -140,8 +143,10 @@ The default build bypasses the transceiver buffers and uses the one-flop synchro
 `GT_BYPASS=0` and `SYNC_STAGES=2` select the other variants; pass the same settings to every target.
 Logs from the board are kept in [`docs/evidence/`](docs/evidence).
 
-**4. Change a register map.** Edit `csr/<block>.yaml`, then run `make gen`. It regenerates the
-AXI4-Lite block, the Python map and the block's cocotb test ([docs/registers.md](docs/registers.md)).
+**4. Change a register map or a protocol layout.** Edit `csr/<block>.yaml` or
+`proto/<protocol>.yaml`, then run `make gen`. It regenerates the AXI4-Lite block, the Python map and
+the block's cocotb test ([docs/registers.md](docs/registers.md)), or the RTL offset package and the
+Python field tables ([docs/protocols.md](docs/protocols.md)).
 
 ## Repository layout
 
@@ -151,20 +156,23 @@ rtl/
   l3_infra/      AXI4-Lite front end, latency probes and statistics, frame injector, timestamps
   common/        shared packages
   csr/           register blocks generated from csr/
+  proto/         protocol offset packages generated from proto/
   board/         board tops and the transceiver wrapper
 tb/              cocotb testbenches, one per module, mirroring rtl/; models in tb/lib/
 csr/             register maps (YAML), the source of rtl/csr/ and sw/hal/regmaps/
+proto/           protocol layouts (YAML), the source of rtl/proto/ and sw/proto/fields/
 constraints/     timing constraints on top of the BSP board files
 ip/              transceiver wizard configurations
 scripts/         Vivado build and timing scripts
 tests/hw/        board tests, run over JTAG
 sw/hal/          host register access and the generated register maps
-tools/           register generator, SystemVerilog lint, testbench coverage check
+sw/proto/        protocol field model and the generated field tables
+tools/           register and protocol generators, SystemVerilog lint, testbench coverage check
 docs/            design notes, latency budget, registers, hardware evidence
 bsp/             AS02MC04 board support package (git submodule)
 ```
 
-Every `rtl/**/<name>.sv` has a `tb/**/test_<name>.py`; `make lint` fails if one is missing.
+Every module `rtl/**/<name>.sv` has a `tb/**/test_<name>.py`; `make lint` fails if one is missing.
 
 ## Docs
 
@@ -173,6 +181,8 @@ Every `rtl/**/<name>.sv` has a `tb/**/test_<name>.py`; `make lint` fails if one 
 | [mac.md](docs/mac.md) | The BSP MAC/PCS baseline stage by stage, and the loop latency measured on the board |
 | [latency_budget.md](docs/latency_budget.md) | Tick-to-trade budget, where the cycles go, the speculation deadline, one-flop synchroniser MTBF |
 | [registers.md](docs/registers.md) | Register map format, the generator and access from Python |
+| [protocols.md](docs/protocols.md) | Protocol layout format, the generated offsets and field tables, verification status |
+| [specs/VERSIONS.md](docs/specs/VERSIONS.md) | Which specification version each protocol layout is checked against |
 | [evidence/](docs/evidence) | Logs from runs on the board |
 
 ## Test data

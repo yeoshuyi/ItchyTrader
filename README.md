@@ -1,9 +1,11 @@
+<!-- SPDX-License-Identifier: MIT -->
 <div align="center">
 
 # ItchyTrader
 
 **A speculative cut-through tick-to-trade engine for SGX derivatives on the Alibaba AS02MC04 SmartNIC**
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg?style=flat-square)](LICENSE)
 [![ci](https://img.shields.io/github/actions/workflow/status/yeoshuyi/ItchyTrader/ci.yml?branch=main&label=ci&style=flat-square)](https://github.com/yeoshuyi/ItchyTrader/actions/workflows/ci.yml)
 [![10GBASE-R](https://img.shields.io/badge/ethernet-10GBASE--R-0A7BBB.svg?style=flat-square)](docs/mac.md)
 [![Part XCKU3P](https://img.shields.io/badge/part-XCKU3P--FFVB676-blue.svg?style=flat-square)](https://github.com/yeoshuyi/AS02MC04-BSP)
@@ -11,7 +13,7 @@
 [![SystemVerilog](https://img.shields.io/badge/language-SystemVerilog-8A2BE2.svg?style=flat-square)](rtl)
 [![cocotb + Verilator](https://img.shields.io/badge/tests-cocotb%20%2B%20Verilator-2E8B57.svg?style=flat-square)](tb)
 
-[Status](#status) · [Latency](#latency) · [Usage](#usage) · [Layout](#repository-layout) · [Docs](#docs) · [BSP](https://github.com/yeoshuyi/AS02MC04-BSP)
+[Status](#status) · [Latency](#latency) · [Usage](#usage) · [Layout](#repository-layout) · [Docs](#docs) · [Attribution](ATTRIBUTION.md) · [BSP](https://github.com/yeoshuyi/AS02MC04-BSP)
 
 </div>
 
@@ -196,11 +198,13 @@ the SGX test environment only after a mock exchange, and never to production wit
 
 ## Acknowledgements
 
-- The board support, constraints and Vivado flows come from the
-  [AS02MC04 BSP](https://github.com/yeoshuyi/AS02MC04-BSP), which also credits the community work on
-  this board. Files derived from its Ethernet example keep its MIT licence header and name their
-  source.
-- The MAC/PCS follows IEEE 802.3 clause 49 (64b/66b PCS for 10GBASE-R).
-- Testbenches use [cocotb](https://www.cocotb.org/), [Verilator](https://www.veripool.org/verilator/),
-  and Alex Forencich's [cocotbext-axi](https://github.com/alexforencich/cocotbext-axi) and
-  [cocotbext-eth](https://github.com/alexforencich/cocotbext-eth).
+ItchyTrader is the companion to the [AS02MC04 BSP](https://github.com/yeoshuyi/AS02MC04-BSP), by
+the same author. The BSP provides the board constraints, the build flow, the board-test helpers and
+the library modules used here, and the receive and transmit PCS stages started from its code. The
+BSP credits the community reverse-engineering of the board it draws on. The
+[Attribution](ATTRIBUTION.md) page lists every file derived from the BSP, the standards and
+specifications the design follows, and the tools and libraries the build and tests use.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

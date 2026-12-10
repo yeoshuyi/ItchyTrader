@@ -18,6 +18,9 @@
 // the next frame's beats too close behind it for eth_rx_strip_fcs, so that start is dropped with
 // its frame and counted as a bad block, with no sof. After any other frame that ends normally, the
 // next frame's first beat comes at least 2 cycles after its last beat.
+// lock is block lock in this clock. A receive reset drops it without any invalid block crossing,
+// and the blocks after relock belong to another frame; so while lock is low, a frame still open
+// in a cycle with no input block is cut.
 // Parameters : none
 // Latency    : early_* 0 cycles; m_axis beat k 1 cycle after block k (lane 0) or k + 1 (lane 4)
 // Back-press.: none; in_valid may have arbitrary gaps and m_axis_tvalid follows them
@@ -28,6 +31,7 @@
 module eth_rx_deframe (
     input  wire         clk,
     input  wire         rst,
+    input  wire         lock,       // block lock, synchronised to clk
 
     input  wire         in_valid,
     input  wire  [1:0]  in_header,
@@ -150,6 +154,13 @@ module eth_rx_deframe (
                 shift    <= is_start4;
                 blk      <= '0;
             end
+        end else if (!lock && in_frame) begin
+            // Lock lost with no invalid block: blocks stopped crossing in the middle of a frame.
+            m_axis_tvalid <= 1'b1;
+            m_axis_tkeep  <= '0;
+            m_axis_tlast  <= 1'b1;
+            m_axis_tuser  <= 1'b1;
+            in_frame      <= 1'b0;
         end
         if (rst) begin
             in_frame      <= 1'b0;

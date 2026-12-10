@@ -37,6 +37,7 @@ class Bench:
         Clock(dut.clk, 6.206, unit="ns").start()
         dut.in_valid.value = 0
         dut.rst.value = 0
+        dut.lock.value = 1
 
     def _sample_registered(self) -> None:
         d = self.dut
@@ -183,7 +184,8 @@ async def a_start_or_error_inside_a_frame_cuts_it_short(dut: Any) -> None:
 @cocotb.test()
 async def reset_mid_frame_drops_it(dut: Any) -> None:
     bench = Bench(dut)
-    s = _stream(4, 3)
+    s = LaneStream()
+    s.add(with_fcs(bytes(range(200))), 0, gap=8)
     blocks = s.blocks()
     for b in blocks[:10]:
         await bench.step(b)
@@ -191,11 +193,40 @@ async def reset_mid_frame_drops_it(dut: Any) -> None:
     await bench.step(None)
     dut.rst.value = 0
     bench.drop_partial()  # downstream resets with the deframer; its partial frame is gone too
+    before = len(bench.seen.frames)
     rest = LaneStream()
     data = with_fcs(bytes(range(90)))
     rest.add(data, 0, gap=8)
-    await bench.feed(rest.blocks(), 0.0, 4)
-    assert b"".join(b[1] for b in bench.seen.frames[-1]) == data
+    # The rest of the interrupted frame (data and terminate) arrives first and must be ignored.
+    await bench.feed(blocks[10:] + rest.blocks(), 0.0, 4)
+    assert [b"".join(b[1] for b in f) for f in bench.seen.frames[before:]] == [data]
+
+
+@cocotb.test()
+async def losing_block_lock_cuts_the_frame(dut: Any) -> None:
+    """A receive reset drops lock with no invalid block; the blocks after relock are another
+    frame's and must not be appended."""
+    bench = Bench(dut)
+    rng = random.Random(5)
+    s = LaneStream()
+    first = with_fcs(bytes(rng.getrandbits(8) for _ in range(300)))
+    second = with_fcs(bytes(rng.getrandbits(8) for _ in range(100)))
+    s.add(first, 0, gap=8)
+    s.add(second, 4, gap=12)
+    blocks = s.blocks()
+    start = s.frames[0].start_char // 8
+    for b in blocks[: start + 12]:
+        await bench.step(b)
+    dut.lock.value = 0
+    for _ in range(6):
+        await bench.step(None)
+    dut.lock.value = 1
+    await bench.feed(blocks[start + 25 :], 0.0, 5)  # the first frame's last blocks, then the next
+    frames = bench.seen.frames
+    assert len(frames) == 2, f"{len(frames)} frames"
+    assert frames[0][-1][1:] == (b"", True, True), "the cut frame ends in a null beat with tuser"
+    assert first.startswith(b"".join(b[1] for b in frames[0]))
+    assert b"".join(b[1] for b in frames[1]) == second and not frames[1][-1][3]
 
 
 @cocotb.test()

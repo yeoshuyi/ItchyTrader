@@ -3,8 +3,8 @@
 //   rx_clk: eth_rx_gearbox -> eth_block_lock, eth_rx_descramble (combinational) -> eth_rx_cdc write
 //   clk   : eth_rx_cdc read -> eth_rx_deframe (early view, aligned stream) -> eth_rx_fcs
 // The descrambler has no register of its own: it feeds the crossing FIFO, whose LUTRAM write is the
-// next register. Blocks cross only while block lock holds. The decoder to XGMII is gone: framing
-// reads the block types directly.
+// next register. Blocks cross only while block lock holds, and a frame open when lock is lost is
+// cut. The decoder to XGMII is gone: framing reads the block types directly.
 // See eth_rx_deframe for the early view and the aligned stream (FCS included), and eth_rx_fcs for
 // the verdict side band.
 // Parameters : CDC_DEPTH, SYNC_STAGES (see eth_rx_cdc)
@@ -84,7 +84,7 @@ module eth_rx_ll #(
 
     // ------------------------------------------------------------------ clk
     eth_rx_deframe deframe_i (
-        .clk(clk), .rst(rst),
+        .clk(clk), .rst(rst), .lock(block_lock),
         .in_valid(blk_valid), .in_header(blk_header), .in_payload(blk_payload),
         .sof(sof), .bad_block(bad_block),
         .early_valid(early_valid), .early_bytes(early_bytes), .early_prev(early_prev),

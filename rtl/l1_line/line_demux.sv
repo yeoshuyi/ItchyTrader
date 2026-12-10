@@ -1,0 +1,136 @@
+// Receive classifier: routes each frame to the sinks its header matches in a table.
+//
+// line_hdr_fields captures the header fields as the frame arrives; every table entry
+// (line_match_entry) compares them, and the lowest-numbered matching entry decides. The frame goes
+// to that entry's sinks, plus the host sink if its mirror bit is set; with no match it goes to the
+// host sink alone. An entry with no sinks and no mirror drops what it matches. Frames are held in
+// a small buffer until their decision is made (after byte 37), then sent in order.
+// Input: frames aligned to lane 0 with no back-pressure (eth_rx_strip_fcs's output: no FCS, tuser
+// on the last beat for a bad frame). Output: one shared stream, with a tvalid per sink, and the
+// deciding entry on m_class (ENTRIES for none) with each frame's first beat. The buffer only fills
+// if the input runs faster than one beat per cycle; overflow is sticky in case it ever does.
+// Parameters : ENTRIES (table size), SINKS (at most line_pkg::MAX_SINKS), HOST_SINK (default sink),
+//              DEPTH (buffer beats, power of 2)
+// Latency    : first beat out 2 cycles after the beat holding byte 37 (6 cycles after the first
+//              beat with no input gaps), then one beat per cycle; not on the hot path
+// Back-press.: none
+// Resources  : ENTRIES x line_match_entry, DEPTH x 75 + DEPTH x (SINKS + 4) LUTRAM bits, about
+//              200 flip-flops
+
+`default_nettype none
+
+module line_demux
+    import line_pkg::*;
+#(
+    parameter int unsigned ENTRIES   = 8,
+    parameter int unsigned SINKS     = 4,
+    parameter int unsigned HOST_SINK = 0,
+    parameter int unsigned DEPTH     = 16
+) (
+    input  wire                     clk,
+    input  wire                     rst,
+    input  match_entry_t [ENTRIES-1:0] entries,
+
+    input  wire  [63:0]             s_axis_tdata,
+    input  wire  [7:0]              s_axis_tkeep,
+    input  wire                     s_axis_tvalid,
+    input  wire                     s_axis_tlast,
+    input  wire                     s_axis_tuser,
+
+    output logic [63:0]             m_axis_tdata,
+    output logic [7:0]              m_axis_tkeep,
+    output logic [SINKS-1:0]        m_axis_tvalid,
+    output logic                    m_axis_tlast,
+    output logic                    m_axis_tuser,
+    output logic [$clog2(ENTRIES+1)-1:0] m_class,
+
+    output logic                    overflow
+);
+
+    if (SINKS > MAX_SINKS || HOST_SINK >= SINKS) begin : g_bad_sinks
+        $error("line_demux: SINKS must be at most MAX_SINKS and HOST_SINK below SINKS");
+    end
+
+    localparam int unsigned CW = $clog2(ENTRIES + 1);
+
+    // ------------------------------------------------------------------ decision
+    hdr_fields_t fields;
+    logic        is_ipv4, has_port, decided;
+
+    line_hdr_fields hdr_i (
+        .clk(clk), .rst(rst), .tdata(s_axis_tdata), .tkeep(s_axis_tkeep), .tvalid(s_axis_tvalid),
+        .tlast(s_axis_tlast), .fields(fields), .is_ipv4(is_ipv4), .has_port(has_port),
+        .done(decided)
+    );
+
+    logic [ENTRIES-1:0] hit;
+    for (genvar e = 0; e < ENTRIES; e++) begin : g_entry
+        line_match_entry match_i (
+            .key(entries[e].key), .fields(fields), .is_ipv4(is_ipv4), .has_port(has_port),
+            .match(hit[e])
+        );
+    end
+
+    logic [SINKS-1:0] route;
+    logic [CW-1:0]    route_class;
+    always_comb begin
+        route       = SINKS'(1) << HOST_SINK;
+        route_class = CW'(ENTRIES);
+        for (int e = ENTRIES - 1; e >= 0; e--) begin
+            if (hit[e]) begin
+                route       = entries[e].sinks[SINKS-1:0] | (SINKS'(entries[e].mirror) << HOST_SINK);
+                route_class = CW'(e);
+            end
+        end
+    end
+
+    // ------------------------------------------------------------------ buffers
+    logic [SINKS+CW-1:0] dec_head;
+    logic                dec_empty, dec_overflow, dec_full;
+    logic [73:0]         beat_head;
+    logic                beat_empty, beat_overflow, beat_full;
+    logic                pop, out_frame;
+    logic [SINKS-1:0]    frame_route;
+
+    wire take_decision = pop && !out_frame;
+
+    fifo_sync #(.WIDTH(SINKS + CW), .DEPTH(DEPTH)) decisions_i (
+        .clk(clk), .rst(rst), .wr_en(decided), .wr_data({route, route_class}),
+        .full(dec_full), .overflow(dec_overflow), .rd_en(take_decision), .rd_data(dec_head),
+        .empty(dec_empty), .count()
+    );
+
+    fifo_sync #(.WIDTH(74), .DEPTH(DEPTH)) beats_i (
+        .clk(clk), .rst(rst), .wr_en(s_axis_tvalid),
+        .wr_data({s_axis_tdata, s_axis_tkeep, s_axis_tlast, s_axis_tuser}),
+        .full(beat_full), .overflow(beat_overflow), .rd_en(pop), .rd_data(beat_head),
+        .empty(beat_empty), .count()
+    );
+
+    // A frame's first beat waits for its decision; the rest follow at one beat per cycle.
+    assign pop = !beat_empty && (out_frame || !dec_empty);
+
+    wire              head_last = beat_head[1];
+    wire [SINKS-1:0]  head_route = out_frame ? frame_route : dec_head[CW +: SINKS];
+
+    always_ff @(posedge clk) begin
+        m_axis_tvalid <= pop ? head_route : '0;
+        {m_axis_tdata, m_axis_tkeep, m_axis_tlast, m_axis_tuser} <= beat_head;
+        if (take_decision) begin
+            frame_route <= dec_head[CW +: SINKS];
+            m_class     <= dec_head[CW-1:0];
+        end
+        if (pop) out_frame <= !head_last;
+        if (beat_overflow || dec_overflow) overflow <= 1'b1;
+        if (rst) begin
+            m_axis_tvalid <= '0;
+            out_frame     <= 1'b0;
+            overflow      <= 1'b0;
+        end
+    end
+
+    wire unused_ok = &{1'b0, dec_full, beat_full, 1'b0};
+
+endmodule
+
+`default_nettype wire

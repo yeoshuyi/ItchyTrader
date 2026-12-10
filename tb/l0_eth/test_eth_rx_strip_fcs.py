@@ -134,5 +134,18 @@ async def frames_at_the_closest_spacing_the_deframer_sends(dut: Any) -> None:
     assert got == [(f[0][:-4], f[1]) for f in frames]
 
 
+@cocotb.test()
+async def short_frame_after_a_cut_frame_gets_its_own_verdict(dut: Any) -> None:
+    """The cut frame's verdict comes while the next frame waits for its own; it must be skipped."""
+    rng = random.Random(9)
+    frames: list[Frame] = []
+    for n in range(1, 4):  # 5..7 bytes with the FCS: one beat that holds the whole FCS
+        frames.append((with_fcs(bytes(rng.getrandbits(8) for _ in range(70))), False, True))
+        frames.append((with_fcs(bytes(rng.getrandbits(8) for _ in range(n))), False, False))
+    got = await _run(dut, frames, 9, stall=0.0)
+    assert [bad for _, bad in got] == [True, False] * 3
+    assert [data for data, _ in got[1::2]] == [f[0][:-4] for f in frames[1::2]]
+
+
 def test_eth_rx_strip_fcs() -> None:
     run("eth_rx_strip_fcs", __file__)

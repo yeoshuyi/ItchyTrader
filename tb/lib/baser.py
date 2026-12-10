@@ -123,3 +123,47 @@ def words_of(bits: Iterable[int], offset: int = 0) -> list[int]:
 
 def idle_block() -> Block:
     return encode(int.from_bytes(bytes([IDLE] * 8), "little"), 0xFF)
+
+
+def decode(header: int, payload: int) -> list[tuple[int, int]]:
+    """Decode one block into 8 XGMII (byte, is_control) characters, lane 0 first."""
+    if header == SYNC_DATA:
+        return [((payload >> (8 * i)) & 0xFF, 0) for i in range(8)]
+    err = [(ERROR, 1)] * 8
+    if header != SYNC_CTRL:
+        return err
+
+    def code(i: int) -> tuple[int, int]:
+        c = (payload >> (8 + 7 * i)) & 0x7F
+        return (IDLE if c == CODE_IDLE else ERROR, 1)
+
+    block_type = payload & 0xFF
+    if block_type == BT_CTRL:
+        return [code(i) for i in range(8)]
+    if block_type == BT_START_0:
+        return [(START, 1)] + [((payload >> (8 * i)) & 0xFF, 0) for i in range(1, 8)]
+    if block_type == BT_START_4:
+        return (
+            [code(i) for i in range(4)]
+            + [(START, 1)]
+            + [((payload >> (8 * i)) & 0xFF, 0) for i in range(5, 8)]
+        )
+    if block_type in BT_TERM:
+        k = BT_TERM.index(block_type)
+        data = [((payload >> (8 + 8 * i)) & 0xFF, 0) for i in range(k)]
+        return data + [(TERM, 1)] + [code(i) for i in range(k + 1, 8)]
+    return err
+
+
+def blocks_of(bits: list[int]) -> list[Block]:
+    """Split a bit stream (aligned to a block boundary) into 66-bit blocks."""
+    out = []
+    for i in range(0, len(bits) - 65, 66):
+        chunk = bits[i : i + 66]
+        out.append((chunk[0] | chunk[1] << 1, sum(b << k for k, b in enumerate(chunk[2:]))))
+    return out
+
+
+def bits_from_words(words: list[int]) -> list[int]:
+    """The serial bit stream of 64-bit transceiver words, bit 0 first."""
+    return [(w >> i) & 1 for w in words for i in range(64)]

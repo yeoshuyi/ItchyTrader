@@ -22,7 +22,7 @@ PY_DIRS := $(wildcard tools sw tb)
 SIM_DIRS := $(wildcard tb)
 SW_DIRS := $(wildcard sw tools)
 
-.PHONY: help venv lint lint-py lint-sh lint-sv tb-map sim test-sw hw-scan
+.PHONY: help venv lint lint-py lint-sh lint-sv tb-map sim test-sw hw-scan ooc
 
 help:
 	@echo "make venv          create .venv with the simulation and dev tools (uv sync)"
@@ -30,6 +30,7 @@ help:
 	@echo "make sim           cocotb testbenches (pytest tb/)"
 	@echo "make test-sw       host software and tool tests (pytest sw/ tools/)"
 	@echo "make hw-scan       list JTAG cables and find the AS02MC04 (read-only)"
+	@echo "make ooc MOD=<m>   out-of-context place and route of one module at 161.13 MHz"
 	@echo "Variables: TOP=$(TOP) ($(TOPS))  JTAG_SERIAL=$(or $(JTAG_SERIAL),<auto>)"
 	@echo "           VIVADO_SETTINGS=$(VIVADO_SETTINGS)"
 
@@ -60,3 +61,13 @@ test-sw:
 
 hw-scan:
 	@$(MAKE) -s -C bsp hw-scan
+
+# Clock ports of MOD, each constrained to 161.13 MHz (CLOCKS="clk rx_clk" for two).
+CLOCKS ?= clk
+ooc:
+	@test -n "$(MOD)" || { echo "usage: make ooc MOD=<module> [CLOCKS=<ports>]"; exit 2; }
+	@mkdir -p build/ooc/$(MOD)
+	@cd build/ooc/$(MOD) && . $(VIVADO_SETTINGS) >/dev/null && \
+		vivado -mode batch -nojournal -nolog -notrace -source $(CURDIR)/scripts/ooc_timing.tcl \
+		-tclargs $(MOD) . $(CLOCKS) > vivado.out 2>&1; status=$$?; \
+		grep -E '^(OOC|ERROR)' vivado.out; exit $$status

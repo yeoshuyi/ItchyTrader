@@ -1,0 +1,192 @@
+block: nic
+description: >
+  Registers of the two-port NIC. Port p is SFP0 (p = 0) or SFP1 (p = 1). Each port has a receive
+  ring and a transmit ring of 2 KB frame slots in card memory; the host moves frames through them
+  and these registers hold the ring indices (frames, wrapping at twice the slot count). The match
+  table routes received frames: entry e (port e / 4, entry e % 4 of that port, lowest first) sends a
+  matching frame to its sinks (bit 0 the host ring, bit 1 the hot path), plus the host ring if
+  mirror is set; a frame no entry matches goes to the host ring. Counters run freely from reset.
+address_bits: 10
+registers:
+  - name: id
+    offset: 0x000
+    description: Board family, "AS02".
+    fields:
+      - {name: value, bits: [31, 0], access: const, reset: 0x41533032}
+  - name: version
+    offset: 0x004
+    description: Register map version, 0xMMMMmmmm.
+    fields:
+      - {name: value, bits: [31, 0], access: const, reset: 0x00010000}
+  - name: design
+    offset: 0x008
+    description: Design, "NIC1".
+    fields:
+      - {name: value, bits: [31, 0], access: const, reset: 0x4E494331}
+  - name: scratch
+    offset: 0x00C
+    description: Free for software, to check register access.
+    fields:
+      - {name: value, bits: [31, 0], access: rw}
+  - name: ctrl
+    offset: 0x010
+    description: Transceiver and transmit controls.
+    fields:
+      - name: sfp0_loopback
+        bits: [6, 4]
+        access: rw
+        description: SFP0 transceiver loopback (0 normal, 2 near-end PMA, 4 far-end PMA).
+      - {name: sfp1_loopback, bits: [10, 8], access: rw, description: SFP1 transceiver loopback.}
+      - {name: tx_polarity, bits: [13, 12], access: rw, description: TX polarity invert per port.}
+      - {name: rx_polarity, bits: [15, 14], access: rw, description: RX polarity invert per port.}
+      - name: preempt_en
+        bits: 16
+        access: rw
+        reset: 1
+        description: The hot path may cut a host frame on the wire to send at once.
+      - {name: gt_reset, bits: 31, access: rw, description: "Transceiver reset (set, then clear)."}
+  - name: status
+    offset: 0x014
+    description: Link and datapath status.
+    fields:
+      - {name: qpll0_lock, bits: 0, access: ro}
+      - {name: tx_done, bits: 1, access: ro, description: "TX reset done (and aligned, if bypassed)."}
+      - {name: rx_done, bits: 2, access: ro, description: RX reset done (and aligned) on both.}
+      - {name: block_lock, bits: [5, 4], access: ro, description: BASE-R block lock per port.}
+      - {name: power_good, bits: [9, 8], access: ro, description: Transceiver power good per port.}
+      - {name: mod_abs, bits: [13, 12], access: ro, description: SFP module absent per port.}
+      - {name: los, bits: [15, 14], access: ro, description: SFP loss of signal per port.}
+      - {name: tx_fault, bits: [17, 16], access: ro, description: SFP TX fault per port.}
+      - name: cdc_overflow
+        bits: [19, 18]
+        access: w1c
+        description: Receive clock crossing overflowed per port (must stay 0).
+      - name: demux_overflow
+        bits: [21, 20]
+        access: w1c
+        description: Receive classifier buffer overflowed per port (must stay 0).
+  - name: rx_head
+    offset: 0x040
+    count: 2
+    stride: 0x20
+    description: Frames written into the port's receive ring.
+    fields:
+      - {name: value, bits: [6, 0], access: ro}
+  - name: rx_tail
+    offset: 0x044
+    count: 2
+    stride: 0x20
+    description: Frames the host has finished with in the receive ring; only ever advance it.
+    fields:
+      - {name: value, bits: [6, 0], access: rw}
+  - name: rx_drops
+    offset: 0x048
+    count: 2
+    stride: 0x20
+    description: Received frames dropped because the receive ring was full.
+    fields:
+      - {name: value, bits: [31, 0], access: ro}
+  - name: rx_oversize
+    offset: 0x04C
+    count: 2
+    stride: 0x20
+    description: Received frames dropped because they don't fit a 2 KB slot.
+    fields:
+      - {name: value, bits: [31, 0], access: ro}
+  - name: tx_head
+    offset: 0x050
+    count: 2
+    stride: 0x20
+    description: Frames the host has written into the transmit ring; only ever advance it.
+    fields:
+      - {name: value, bits: [6, 0], access: rw}
+  - name: tx_tail
+    offset: 0x054
+    count: 2
+    stride: 0x20
+    description: Frames sent from the transmit ring (their slots are free again).
+    fields:
+      - {name: value, bits: [6, 0], access: ro}
+  - name: tx_bad
+    offset: 0x058
+    count: 2
+    stride: 0x20
+    description: Transmit slots skipped for a length of 0 or more than 2 KB.
+    fields:
+      - {name: value, bits: [31, 0], access: ro}
+  - name: preemptions
+    offset: 0x05C
+    count: 2
+    stride: 0x20
+    description: Host frames cut on the wire for the hot path.
+    fields:
+      - {name: value, bits: [31, 0], access: ro}
+  - name: match_ctrl
+    offset: 0x100
+    count: 8
+    stride: 0x40
+    description: Match table entry e (port e / 4).
+    fields:
+      - {name: enable, bits: 0, access: rw}
+      - {name: mirror, bits: 1, access: rw, description: Also send a matching frame to the host.}
+      - {name: sinks, bits: [9, 8], access: rw, description: "Bit 0 host ring, bit 1 hot path."}
+  - name: match_mac_lo
+    offset: 0x104
+    count: 8
+    stride: 0x40
+    description: Destination MAC to match, its last four bytes (byte 5 in bits [7:0]).
+    fields:
+      - {name: value, bits: [31, 0], access: rw}
+  - name: match_mac_hi
+    offset: 0x108
+    count: 8
+    stride: 0x40
+    description: Destination MAC to match, its first two bytes, and the ethertype.
+    fields:
+      - {name: mac, bits: [15, 0], access: rw}
+      - {name: ethertype, bits: [31, 16], access: rw}
+  - name: match_ip
+    offset: 0x10C
+    count: 8
+    stride: 0x40
+    description: Destination IPv4 address to match (first byte in bits [31:24]).
+    fields:
+      - {name: value, bits: [31, 0], access: rw}
+  - name: match_l4
+    offset: 0x110
+    count: 8
+    stride: 0x40
+    description: IP protocol and UDP/TCP destination port to match.
+    fields:
+      - {name: ip_proto, bits: [7, 0], access: rw}
+      - {name: dst_port, bits: [31, 16], access: rw}
+  - name: mask_mac_lo
+    offset: 0x114
+    count: 8
+    stride: 0x40
+    description: Mask for match_mac_lo (1 = compare this bit).
+    fields:
+      - {name: value, bits: [31, 0], access: rw}
+  - name: mask_mac_hi
+    offset: 0x118
+    count: 8
+    stride: 0x40
+    description: Mask for match_mac_hi.
+    fields:
+      - {name: mac, bits: [15, 0], access: rw}
+      - {name: ethertype, bits: [31, 16], access: rw}
+  - name: mask_ip
+    offset: 0x11C
+    count: 8
+    stride: 0x40
+    description: Mask for match_ip.
+    fields:
+      - {name: value, bits: [31, 0], access: rw}
+  - name: mask_l4
+    offset: 0x120
+    count: 8
+    stride: 0x40
+    description: Mask for match_l4.
+    fields:
+      - {name: ip_proto, bits: [7, 0], access: rw}
+      - {name: dst_port, bits: [31, 16], access: rw}

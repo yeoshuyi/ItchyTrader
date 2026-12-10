@@ -15,8 +15,9 @@
 // tkeep must be all ones except on the last beat, where it is contiguous from bit 0.
 // Parameters : none
 // Latency    : 0 cycles to the block output (1 to the scrambler's register)
-// Back-press.: tready, low in the start cycle, the FCS tail cycle and the gap, and whenever en is low
-// Resources  : about 130 flip-flops, ten CRC XOR networks
+// Back-press.: tready, low in the start cycle, while padding, in the FCS tail cycle and the gap, and
+//              whenever en is low
+// Resources  : about 80 flip-flops, ten CRC XOR networks
 
 `default_nettype none
 

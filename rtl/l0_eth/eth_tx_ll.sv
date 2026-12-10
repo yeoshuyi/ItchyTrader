@@ -6,7 +6,8 @@
 // beat 0 follows one cycle later; see eth_tx_frame.
 // Parameters : none
 // Latency    : beat (or tstart) -> its block in the scrambler register: 1 cycle; that block's first
-//              bits are in the next transceiver word registered by the gearbox: 1 more
+//              bits are in the next transceiver word registered by the gearbox: 1 more, or 2 when
+//              a gearbox pause falls between
 // Back-press.: tready (see eth_tx_frame), including the gearbox pause
 // Resources  : see the submodules
 

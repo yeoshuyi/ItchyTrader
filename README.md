@@ -72,7 +72,8 @@ Dashed stages are still to be built.
 | Protocol codecs and a synthetic SGX market-data feed (gaps, duplicates, reordering) | ✅ | unit tests, cross-checked with scapy |
 | Host order book (market by order, every level, sequencing, snapshots), built from the copy of the feed the card forwards | 🚧 | unit tests against a reference on the synthetic feed; live feed needs the card on PCIe |
 | Strategy rules: host logic arms the FPGA with instruments, limits and credits | 📋 | |
-| NIC path: frame mux, host packet rings, L2–L4 parsers | 📋 | |
+| Two-port NIC: receive classifier, transmit mux with hot-path pre-emption, host frame rings over AXI-Lite | 🚧 | simulation (pcap round trip on both cages); builds in Vivado; board test needs the card in a slot |
+| L2–L4 header parsers for the hot path | 📋 | |
 | TCP flow hand-off between the host and the card | 📋 | |
 | Feed handler: MoldUDP64 sequencing, ITCH field taps, Order Book ID CAM | 📋 | |
 | Order path: risk gate, order templates, speculative fire and poison | 📋 | |
@@ -155,7 +156,10 @@ Python field tables ([docs/protocols.md](docs/protocols.md)).
 ```text
 rtl/
   l0_eth/        low-latency 10GBASE-R MAC/PCS, receive and transmit
-  l3_infra/      AXI4-Lite front end, latency probes and statistics, frame injector, timestamps
+  l1_line/       line side: frame timestamps, receive classifier, transmit mux and pre-emption
+  l1_host/       host frame rings, receive and transmit
+  l3_infra/      AXI4-Lite front ends, FIFOs, rings, event log, latency probes, timestamps
+  nic/           the two-port NIC: one cage's datapath, and both cages behind the host map
   common/        shared packages
   csr/           register blocks generated from csr/
   proto/         protocol offset packages generated from proto/
@@ -184,6 +188,7 @@ Every module `rtl/**/<name>.sv` has a `tb/**/test_<name>.py`; `make lint` fails 
 |----------|----------|
 | [mac.md](docs/mac.md) | The BSP MAC/PCS baseline stage by stage, and the loop latency measured on the board |
 | [latency_budget.md](docs/latency_budget.md) | Tick-to-trade budget, where the cycles go, the speculation deadline, one-flop synchroniser MTBF |
+| [nic.md](docs/nic.md) | The two-port NIC: datapath, host address map, frame rings, match table |
 | [registers.md](docs/registers.md) | Register map format, the generator and access from Python |
 | [protocols.md](docs/protocols.md) | Protocol layouts, generated offsets and field tables, codecs, the synthetic feed |
 | [order_book.md](docs/order_book.md) | The host order book: why it lives on the host, sequencing, snapshots, updates for strategy logic |

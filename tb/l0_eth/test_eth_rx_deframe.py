@@ -33,6 +33,7 @@ class Bench:
         self.seen = Seen()
         self._beats: list[Beat] = []
         self._last_early: int | None = None
+        self.bad_blocks = 0
         Clock(dut.clk, 6.206, unit="ns").start()
         dut.in_valid.value = 0
         dut.rst.value = 0
@@ -53,6 +54,7 @@ class Bench:
 
     def _sample_early(self) -> None:
         d, s = self.dut, self.seen
+        self.bad_blocks += int(d.bad_block.value)
         if int(d.sof.value):
             s.early.append({})
             s.arrival.append({})
@@ -194,6 +196,32 @@ async def reset_mid_frame_drops_it(dut: Any) -> None:
     rest.add(data, 0, gap=8)
     await bench.feed(rest.blocks(), 0.0, 4)
     assert b"".join(b[1] for b in bench.seen.frames[-1]) == data
+
+
+@cocotb.test()
+async def a_start_right_after_a_lane4_tail_is_dropped(dut: Any) -> None:
+    """A lane-4 frame ending in lanes 5..7 sends a tail beat one cycle late; a lane-0 start in the
+    next block (a gap of 1..3 bytes) would bring its frame too close behind it."""
+    bench = Bench(dut)
+    rng = random.Random(7)
+    s = LaneStream()
+    expected: list[bytes] = []
+    dropped = 0
+    for length in range(64, 72):  # FCS included; the terminate is in lane (4 + length) % 8
+        a = with_fcs(bytes(rng.getrandbits(8) for _ in range(length - 4)))
+        b = with_fcs(bytes(rng.getrandbits(8) for _ in range(60)))
+        s.add(a, 4, gap=12)
+        s.add(b, 0, gap=0)  # starts in the block after a's terminate
+        expected.append(a)
+        if length % 8 in (1, 2, 3):
+            dropped += 1
+        else:
+            expected.append(b)
+    await bench.feed(s.blocks(), gap_rate=0.2, seed=7)
+    assert [b"".join(b[1] for b in f) for f in bench.seen.frames] == expected
+    assert not any(f[-1][3] for f in bench.seen.frames)
+    assert len(bench.seen.early) == len(expected), "a dropped start gives no sof"
+    assert bench.bad_blocks == dropped, "each dropped start counts as a bad block"
 
 
 def test_eth_rx_deframe() -> None:

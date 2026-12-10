@@ -7,8 +7,9 @@
 // Each beat is held until the next one shows whether it is the frame's last data beat; the last
 // beat is held until the verdict. This is for store-and-forward consumers (host path, checkers);
 // the hot path reads frames before this point.
-// After a frame that ends normally, the inter-frame gap brings the next frame's second beat at
-// least 3 cycles after the last beat, so the last beat leaves before the next frame's first. A
+// After a frame that ends normally, the next frame's first beat comes at least 2 cycles after its
+// last beat (eth_rx_deframe drops a start that would come sooner), so the next frame's second
+// beat, which sends its first, comes after the verdict and the last beat leaves first. A
 // frame cut short (by a start block, an error, or too short to hold its FCS) is bad whatever the
 // verdict, and the next frame's beats may follow at once; its last beat leaves in the next cycle
 // and its verdict is ignored.

@@ -87,3 +87,37 @@ add = ITCH.by_type("A")
 values = add.decode(message_bytes)  # {"order_book_id": 1234, "price": None, ...}
 raw = add.encode(values)
 ```
+
+## Codecs
+
+Host software builds on the tables:
+
+| Module | What it does |
+|---|---|
+| `sw/proto/moldudp64.py` | `Packet` encodes and decodes a MoldUDP64 datagram (heartbeats, end of session); re-requests |
+| `sw/proto/itch.py` | Decodes one ITCH message by its type byte, or encodes one |
+| `sw/proto/soupbintcp.py` | Encodes and decodes SoupBinTCP packets; `PacketReader` splits a TCP stream into packets |
+| `sw/proto/ouch.py` | Encodes and decodes OUCH messages |
+| `sw/pktio/udp.py` | Builds and parses Ethernet/IPv4/UDP frames, checking both checksums |
+| `sw/pktio/pcap.py` | Reads and writes pcap files (nanosecond timestamps) |
+
+A decoded message keeps the layout's field names, and ignores bytes a later version of the
+specification may have appended to a fixed message.
+
+## Synthetic feed
+
+Licensed captures never enter the repository, so every test runs on a synthetic market instead:
+
+```bash
+python -m tools.synth_titan_feed --out feed.pcap --seed 1 --events 100000 \
+    --gaps 3 --duplicates 2 --reorders 2 --heartbeats 5
+```
+
+- **Consistent market:** a handful of instruments with sparse Order Book IDs, a directory and
+  trading state for each, then adds, executions (some at another price), deletes and trades.
+  Executions and deletes always refer to live orders, and no book ever crosses.
+- **Framing:** MoldUDP64 packets of random size (some filled to the 1472-byte maximum), so messages
+  start on every byte lane of the 64-bit datapath. Each packet is sent as a UDP multicast frame.
+- **Impairments on request:** sequence gaps, duplicate packets, out-of-order pairs and heartbeats.
+  The feed always ends with an end-of-session packet.
+- **Deterministic:** the same seed gives the same file.

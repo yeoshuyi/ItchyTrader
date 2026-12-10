@@ -11,6 +11,7 @@ import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from cocotb_tools.check_results import get_results
 from cocotb_tools.runner import get_runner
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,7 +77,8 @@ def run(
     directory, so only the top level (plus any `extra_sources`) is passed explicitly; a top level
     generated outside rtl/ is passed as one of `extra_sources`. `tag` keeps
     builds apart when the same parameters run with different `plusargs`. `test_filter` is a regex
-    on the cocotb test names, for files that hold tests for more than one top level.
+    on the cocotb test names, for files that hold tests for more than one top level. A run in which
+    no cocotb test ran fails.
     """
     params = dict(parameters or {})
     test_path = Path(test_file).resolve()
@@ -98,7 +100,7 @@ def run(
         always=True,
         waves=waves,
     )
-    runner.test(
+    results = runner.test(
         hdl_toplevel=toplevel,
         test_module=test_path.stem,
         test_dir=test_path.parent,
@@ -109,3 +111,8 @@ def run(
         test_filter=test_filter,
         extra_env={"PYTHONPATH": os.pathsep.join([str(ROOT), os.environ.get("PYTHONPATH", "")])},
     )
+    # cocotb only warns when a filter leaves nothing to run; a renamed test must not pass quietly.
+    ran, _ = get_results(Path(results))
+    if ran == 0:
+        which = f" matching {test_filter!r}" if test_filter else ""
+        raise AssertionError(f"no cocotb test{which} ran from {test_path.name}")

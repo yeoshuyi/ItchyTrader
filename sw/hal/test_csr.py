@@ -13,11 +13,15 @@ CTRL = Register(
         Field("enable", 0, 1, Access.RW, reset=1),
         Field("level", 4, 4, Access.RW, reset=0xA),
         Field("errors", 8, 2, Access.W1C),
-        Field("kick", 31, 1, Access.WO),
     ),
 )
+KICK = Register(
+    name="kick",
+    offset=0x14,
+    fields=(Field("mode", 0, 2, Access.RW), Field("go", 31, 1, Access.WO)),
+)
 COUNT = Register("count", 0x20, (Field("value", 0, 32, Access.RO),), count=2, stride=0x8)
-BLOCK = Block("demo", 8, (CTRL, COUNT))
+BLOCK = Block("demo", 8, (CTRL, KICK, COUNT))
 
 
 class FakeBus:
@@ -46,7 +50,8 @@ def test_register_addresses_and_reset() -> None:
     assert COUNT.address(1) == 0x28
     with pytest.raises(IndexError):
         COUNT.address(2)
-    assert CTRL.reset == 0xA1, "rw resets; w1c, wo and ro read 0"
+    assert CTRL.reset == 0xA1, "rw resets; w1c and ro read 0"
+    assert KICK.reset == 0, "wo reads 0"
     with pytest.raises(KeyError):
         CTRL.field("nope")
     with pytest.raises(KeyError):
@@ -64,14 +69,26 @@ def test_block_access_at_a_base_address() -> None:
         regs.write("ctrl", 1 << 32)
 
 
-def test_update_keeps_rw_fields_and_never_clears_or_fires_by_accident() -> None:
+def test_update_keeps_rw_fields_and_never_clears_by_accident() -> None:
     bus = FakeBus()
     regs = CsrBlock(bus, BLOCK)
-    bus.words[0x10] = 0x8000_03A1  # enable=1, level=0xA, errors=0b11 pending, kick reads as set
+    bus.words[0x10] = 0x0000_03A1  # enable=1, level=0xA, errors=0b11 pending
     regs.update("ctrl", level=0x5)
-    assert bus.writes[-1] == (0x10, 0x51), "level changed, enable kept, errors and kick written 0"
+    assert bus.writes[-1] == (0x10, 0x51), "level changed, enable kept, errors written 0"
     assert regs.read_field("ctrl", "level") == 0x5
-    regs.update("ctrl", errors=0b01, kick=1)
-    assert bus.writes[-1] == (0x10, 0x8000_0151)
+    regs.update("ctrl", errors=0b01)
+    assert bus.writes[-1] == (0x10, 0x0000_0151)
     with pytest.raises(KeyError, match="no field"):
         regs.update("ctrl", bogus=1)
+
+
+def test_update_of_a_strobed_register_needs_its_write_only_field() -> None:
+    """Every write to a register with a wo field pulses its `_wr` strobe in hardware."""
+    bus = FakeBus()
+    regs = CsrBlock(bus, BLOCK)
+    bus.words[0x14] = 0x2
+    with pytest.raises(ValueError, match="go"):
+        regs.update("kick", mode=1)
+    assert bus.writes == [], "nothing written"
+    regs.update("kick", go=1)
+    assert bus.writes[-1] == (0x14, 0x8000_0002), "mode kept, go written"

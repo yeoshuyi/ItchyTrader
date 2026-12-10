@@ -89,9 +89,9 @@
 //                      trustworthy.
 //        ro    [1]     busy  The statistics are being cleared.
 // Parameters : EXAMPLE
-// Latency    : read data 2 cycles after the AR handshake cycle; a write lands at the end
-//              of the cycle after the later of the AW and W handshakes, wo strobes and
-//              w1c clears 1 cycle after that
+// Latency    : read data 2 cycles after the AR handshake cycle; a write changes rw, w1c
+//              and wo fields, and pulses the _wr strobes, at the end of the cycle after
+//              the later of the AW and W handshakes
 // Back-press.: one read and one write in flight (csr_axil)
 // Resources  : one flip-flop per rw, w1c and wo bit, the read multiplexer, csr_axil
 
@@ -326,7 +326,7 @@ module eth_ll_csr #(
     always_ff @(posedge clk) begin
         inject_data_wr[0] <= wr_inject_data_0;
         if (wr_inject_data_0) begin
-            inject_data[0] <= reg_wdata[31:0];
+            inject_data[0] <= (inject_data[0] & ~wmask[31:0]) | wbits[31:0];
         end
         if (rst) begin
             inject_data[0] <= 32'h00000000;
@@ -340,7 +340,7 @@ module eth_ll_csr #(
     always_ff @(posedge clk) begin
         inject_data_wr[1] <= wr_inject_data_1;
         if (wr_inject_data_1) begin
-            inject_data[1] <= reg_wdata[31:0];
+            inject_data[1] <= (inject_data[1] & ~wmask[31:0]) | wbits[31:0];
         end
         if (rst) begin
             inject_data[1] <= 32'h00000000;

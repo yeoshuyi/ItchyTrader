@@ -42,13 +42,22 @@ comma.
 | `rw` | reads and writes (byte strobes honoured) | output with the value |
 | `ro` | reads | input |
 | `w1c` | reads; writing 1 clears a bit | output with the sticky value, `<port>_set` input |
-| `wo` | writes; reads 0 | output with the last written value, `<register>_wr` one-cycle strobe |
+| `wo` | writes (byte strobes honoured); reads 0 | output with the last written value, `<register>_wr` one-cycle strobe |
 | `const` | reads | none; `param: true` makes it a module parameter (YAML value as default) |
 
 A field's port is `<register>_<field>`, or just `<register>` for a register whose only field is
 called `value`. Register copies (`count` > 1) give packed array ports, `[count-1:0][width-1:0]`.
 Reads or writes of an address with no register answer SLVERR; writes to read-only registers are
 ignored.
+
+`<register>_wr` pulses on every write to the register, whichever bytes it strobes, in the same
+cycle as the new field values appear. Logic that only needs a command bit should act on that bit
+together with the strobe, so that a write which leaves the bit at 0 does nothing.
+
+Names must give a module that compiles, so `make gen` rejects a block where two ports, parameters
+or internal signals (`reg_*`, `wmask`, `wbits`, `wr_<register>` address hits) would share a name,
+or where a port would be a SystemVerilog keyword. Field names `self`, `register`, `index` and
+Python keywords are reserved by the Python API below.
 
 ## Using a block from Python
 
@@ -61,5 +70,6 @@ regs.update("ctrl", gen_enable=0b11)  # read-modify-write of the read-write fiel
 ok = regs.read("rx_ok", index=1)
 ```
 
-`update` keeps the other read-write fields and writes 0 to write-1-to-clear and write-strobe fields
-it is not given, so it never clears a sticky bit or fires a strobe by accident.
+`update` keeps the other read-write fields and writes 0 to write-1-to-clear and write-only fields it
+is not given, so it never clears a sticky bit by accident. A register with write-only fields pulses
+its strobe on every write, so `update` refuses one unless at least one of those fields is given.

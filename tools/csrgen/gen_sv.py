@@ -15,10 +15,12 @@ from sw.hal.csr import WORD_BITS, Access, Block, Field, Register
 from tools.csrgen.model import CsrError
 from tools.csrgen.naming import (
     AXIL_SIGNALS,
-    FIXED_PORTS,
+    SV_KEYWORDS,
     has_strobe,
+    hit_wire,
+    is_written,
+    module_names,
     param_name,
-    port_names,
     set_port,
     strobe_port,
     value_port,
@@ -44,11 +46,6 @@ def _dims(width: int, count: int) -> str:
 
 def _at(port: str, reg: Register, index: int) -> str:
     return f"{port}[{index}]" if reg.count > 1 else port
-
-
-def _hit(reg: Register, index: int) -> str:
-    suffix = f"_{index}" if reg.count > 1 else ""
-    return f"wr_{reg.name}{suffix}"
 
 
 def _wrapped(lead: str, text: str, indent: str) -> list[str]:
@@ -91,9 +88,9 @@ def _header(block: Block, source: str) -> list[str]:
     params = [param_name(r, f) for r in block.registers for f in r.fields if f.param]
     lines += [
         f"// Parameters : {', '.join(params) if params else 'none'}",
-        "// Latency    : read data 2 cycles after the AR handshake cycle; a write lands at the end",
-        "//              of the cycle after the later of the AW and W handshakes, wo strobes and",
-        "//              w1c clears 1 cycle after that",
+        "// Latency    : read data 2 cycles after the AR handshake cycle; a write changes rw, w1c",
+        "//              and wo fields, and pulses the _wr strobes, at the end of the cycle after",
+        "//              the later of the AW and W handshakes",
         "// Back-press.: one read and one write in flight (csr_axil)",
         "// Resources  : one flip-flop per rw, w1c and wo bit, the read multiplexer, csr_axil",
     ]
@@ -165,11 +162,11 @@ def _write_logic(block: Block) -> list[str]:
     aw = block.address_bits
     lines: list[str] = []
     for reg in block.registers:
-        written = [f for f in reg.fields if f.access in (Access.RW, Access.W1C, Access.WO)]
-        if not written:
+        if not is_written(reg):
             continue
+        written = [f for f in reg.fields if f.access in (Access.RW, Access.W1C, Access.WO)]
         for i in range(reg.count):
-            hit = _hit(reg, i)
+            hit = hit_wire(reg, i)
             lines += [
                 "",
                 f"{INDENT}// {reg.name}{f'[{i}]' if reg.count > 1 else ''} at "
@@ -183,10 +180,8 @@ def _write_logic(block: Block) -> list[str]:
             for f in written:
                 q = _at(value_port(reg, f), reg, i)
                 r = _range(f)
-                if f.access is Access.RW:
+                if f.access in (Access.RW, Access.WO):
                     data_updates.append(f"{q} <= ({q} & ~wmask{r}) | wbits{r};")
-                elif f.access is Access.WO:
-                    data_updates.append(f"{q} <= reg_wdata{r};")
                 else:
                     s = _at(set_port(reg, f), reg, i)
                     zero = _literal(f.width, 0)
@@ -255,10 +250,13 @@ def _read_logic(block: Block) -> list[str]:
 
 def generate(block: Block, source: str) -> str:
     """The SystemVerilog source of `<block>_csr`."""
-    ports = port_names(block)
-    clashes = (set(ports) & FIXED_PORTS) | {p for p in ports if ports.count(p) > 1}
+    names = module_names(block)
+    clashes = sorted({n for n in names if names.count(n) > 1})
     if clashes:
-        raise CsrError(f"{source}: port name(s) {sorted(clashes)} clash")
+        raise CsrError(f"{source}: name(s) {clashes} clash in the generated module")
+    keywords = sorted(set(names) & SV_KEYWORDS)
+    if keywords:
+        raise CsrError(f"{source}: name(s) {keywords} are SystemVerilog keywords")
     aw = block.address_bits
     params = [
         f"{INDENT}parameter logic [{f.width - 1}:0] {param_name(r, f)} = "

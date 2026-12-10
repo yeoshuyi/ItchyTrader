@@ -68,7 +68,7 @@ Dashed stages are still to be built.
 | Wire-to-wire latency on a cable self-loop | 🚧 | waiting for a DAC cable ([#11](https://github.com/yeoshuyi/ItchyTrader/issues/11)) |
 | Protocol layouts (MoldUDP64, ITCH, SoupBinTCP, OUCH) generated into RTL offsets and Python tables | 🚧 | unit tests; layouts still to be checked against the SGX specifications |
 | Protocol codecs and a synthetic SGX market-data feed (gaps, duplicates, reordering) | ✅ | unit tests, cross-checked with scapy |
-| Host order book, built from the copy of the feed the card forwards | 📋 | |
+| Host order book (market by order, every level, sequencing, snapshots), built from the copy of the feed the card forwards | 🚧 | unit tests against a reference on the synthetic feed; live feed needs the card on PCIe |
 | Strategy rules: host logic arms the FPGA with instruments, limits and credits | 📋 | |
 | NIC path: frame mux, host packet rings, L2–L4 parsers | 📋 | |
 | TCP flow hand-off between the host and the card | 📋 | |
@@ -168,6 +168,7 @@ tests/hw/        board tests, run over JTAG
 sw/hal/          host register access and the generated register maps
 sw/proto/        protocol field model, generated field tables, MoldUDP64/ITCH/SoupBinTCP/OUCH codecs
 sw/pktio/        pcap files and Ethernet/IPv4/UDP framing
+sw/book/         host order book built from the ITCH feed
 tools/           register and protocol generators, synthetic SGX feed, SystemVerilog lint, test map
 docs/            design notes, latency budget, registers, hardware evidence
 bsp/             AS02MC04 board support package (git submodule)
@@ -183,6 +184,7 @@ Every module `rtl/**/<name>.sv` has a `tb/**/test_<name>.py`; `make lint` fails 
 | [latency_budget.md](docs/latency_budget.md) | Tick-to-trade budget, where the cycles go, the speculation deadline, one-flop synchroniser MTBF |
 | [registers.md](docs/registers.md) | Register map format, the generator and access from Python |
 | [protocols.md](docs/protocols.md) | Protocol layouts, generated offsets and field tables, codecs, the synthetic feed |
+| [order_book.md](docs/order_book.md) | The host order book: why it lives on the host, sequencing, snapshots, updates for strategy logic |
 | [specs/VERSIONS.md](docs/specs/VERSIONS.md) | Which specification version each protocol layout is checked against |
 | [evidence/](docs/evidence) | Logs from runs on the board |
 

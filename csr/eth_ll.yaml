@@ -113,7 +113,12 @@ registers:
   - name: inject_frame
     offset: 0x44
     fields:
-      - {name: len, bits: [15, 0], access: rw, reset: 60, description: Frame length in bytes.}
+      - name: len
+        bits: [15, 0]
+        access: rw
+        reset: 60
+        description: Frame length in bytes, 1 to 2048 (the buffer); a run with a length outside
+          that range does not start.
       - {name: count, bits: [31, 16], access: rw, reset: 1, description: Frames per run.}
   - name: inject_gap
     offset: 0x48

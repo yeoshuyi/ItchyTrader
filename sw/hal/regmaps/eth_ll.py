@@ -240,7 +240,7 @@ BLOCK = Block(
                     width=16,
                     access=Access.RW,
                     reset=0x3C,
-                    description="Frame length in bytes.",
+                    description="Frame length in bytes, 1 to 2048 (the buffer); a run with a length outside that range does not start.",
                 ),
                 Field(
                     name="count",

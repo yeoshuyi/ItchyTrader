@@ -45,6 +45,16 @@ set_bus_skew -from [all_fanin -startpoints_only -only_cells -flat [get_pins {g_p
 set_bus_skew -from [all_fanin -startpoints_only -only_cells -flat [get_pins {g_port[1].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]/D}]] \
     -to [get_cells {g_port[1].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]}] 5.0
 
+# Settling time of the receive crossing's first synchroniser flops. With SYNC_STAGES = 1 each feeds
+# the pointer logic directly, and its MTBF is signed off from the time left after that path
+# (docs/latency_budget.md; the build computes it and fails below the requirement). Bounding the
+# path to 3.2 ns keeps at least 3.0 ns of the 6.206 ns period for settling, whatever the placement;
+# with two stages the path is one hop to the next flop and the bound costs nothing.
+set_max_delay -from [get_cells {g_port[0].port_i/mac_i/rx_i/cdc_i/wr_sync_reg[0][*]}] 3.2
+set_max_delay -from [get_cells {g_port[0].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]}] 3.2
+set_max_delay -from [get_cells {g_port[1].port_i/mac_i/rx_i/cdc_i/wr_sync_reg[0][*]}] 3.2
+set_max_delay -from [get_cells {g_port[1].port_i/mac_i/rx_i/cdc_i/rd_sync_reg[0][*]}] 3.2
+
 # The LUTRAM data of the receive clock crossing is read only after its write pointer has crossed
 # through the Gray-coded synchroniser, and the path is bounded to one period above. Its readers
 # are the deframer and, through the start-of-frame pulse, the latency probe.

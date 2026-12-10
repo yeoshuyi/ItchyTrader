@@ -27,7 +27,6 @@ proc gt_sfp_create {module bypass} {
         CONFIG.RX_USER_DATA_WIDTH {64} CONFIG.RX_INT_DATA_WIDTH {64} \
         CONFIG.TX_REFCLK_SOURCE {X0Y15 clk0 X0Y14 clk0} \
         CONFIG.RX_REFCLK_SOURCE {X0Y15 clk0 X0Y14 clk0} \
-        CONFIG.FREERUN_FREQUENCY {100} \
         CONFIG.LOCATE_TX_USER_CLOCKING {CORE} CONFIG.LOCATE_RX_USER_CLOCKING {EXAMPLE_DESIGN} \
         CONFIG.ENABLE_OPTIONAL_PORTS {loopback_in rxpolarity_in txpolarity_in qpll0lock_out} \
     ] $ip
@@ -36,5 +35,12 @@ proc gt_sfp_create {module bypass} {
             CONFIG.TX_BUFFER_MODE {0} CONFIG.RX_BUFFER_MODE {0} \
             CONFIG.RX_BUFFER_BYPASS_MODE {SINGLE} \
         ] $ip
+    }
+    # The free-running clock is the 100 MHz system clock; the reset controller's timers count it.
+    # Changing the buffer modes re-derives this setting (to the user clock rate), so set it last.
+    set_property CONFIG.FREERUN_FREQUENCY {100} $ip
+    set freerun [get_property CONFIG.FREERUN_FREQUENCY $ip]
+    if {$freerun != 100} {
+        error "gt_sfp_create $module: FREERUN_FREQUENCY is $freerun, not 100"
     }
 }

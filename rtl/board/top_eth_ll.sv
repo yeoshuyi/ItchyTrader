@@ -5,20 +5,24 @@
 //
 // Bring-up design: a link test on both SFP cages of the AS02MC04. Per cage, a frame generator sends
 // through the low-latency MAC/PCS and the GTY, and a checker counts what comes back (transceiver
-// loopback, a cable to the other cage, or a partner NIC). Control and counters use the BSP's
-// eth_sfp_regs map over the JTAG-to-AXI master, with EXAMPLE = "E10L" (transceiver buffers used) or
-// "E10B" (bypassed), and extra STATUS bits:
-//   STATUS[19:18] receive clock-crossing overflow per port (sticky; must stay 0)
-//   STATUS[20]    transmit buffer-bypass alignment error (bypass build only; must stay 0)
-//   STATUS[22:21] receive buffer-bypass alignment error per port (bypass build only; must stay 0)
+// loopback, a cable to the other cage, or a partner NIC). SFP1 can send frames from a frame
+// injector instead, and each cage measures the loop latency of what it receives, from the start
+// block leaving a MAC to the start block arriving out of its receive clock crossing.
+// The registers (csr/eth_ll.yaml) sit on the JTAG-to-AXI master. Up to 0x3C they keep the BSP
+// Ethernet example's layout, with EXAMPLE = "E10L" (transceiver buffers used) or "E10B"
+// (bypassed) and extra STATUS bits for clock-crossing overflow and buffer-bypass alignment errors.
 // Parameters : SYNC_STAGES (receive clock crossing synchroniser depth, 1 or 2),
 //              GT_BUFFER_BYPASS (0 = transceiver TX/RX buffers used, 1 = bypassed)
+// Latency    : n/a (board top); the loop through the MAC/PCS and transceivers is measured on the
+//              board by the latency probes (docs/mac.md)
+// Back-press.: n/a (board top)
+// Resources  : two MAC/PCS test ports, two latency meters, the injector and the transceivers
 
 `default_nettype none
 
 module top_eth_ll #(
-    parameter int unsigned SYNC_STAGES      = 2,
-    parameter bit          GT_BUFFER_BYPASS = 1'b0
+    parameter int unsigned SYNC_STAGES      = 1,
+    parameter bit          GT_BUFFER_BYPASS = 1'b1
 ) (
     input  wire        clk_100m_p,
     input  wire        clk_100m_n,
@@ -70,31 +74,56 @@ module top_eth_ll #(
         .m_axi_rready(axil_rready)
     );
 
-    logic [31:0] status;
-    logic [1:0]  gen_enable_reg, tx_polarity_reg, rx_polarity_reg;
-    logic [2:0]  loopback_reg [2];
-    logic        gt_reset_reg;
-    logic [13:0] frame_len;
-    logic [31:0] tx_frames [2];
-    logic [31:0] rx_ok [2];
-    logic [31:0] rx_bad [2];
-    logic [31:0] rx_seq_err [2];
-
     localparam logic [31:0] EXAMPLE = GT_BUFFER_BYPASS ? 32'h4531_3042 : 32'h4531_304C;
 
-    eth_sfp_regs #(.EXAMPLE(EXAMPLE)) regs_i (
+    logic [1:0]       gen_enable_reg, tx_polarity_reg, rx_polarity_reg, probe_cross;
+    logic [2:0]       sfp0_loopback, sfp1_loopback;
+    logic             gt_reset_reg, inject_sel, inject_run, inject_busy, probe_freeze, probe_clear;
+    logic [13:0]      frame_len;
+    logic [15:0]      inject_len, inject_count, inject_gap;
+    logic [7:0]       inject_addr, probe_bin_sel;
+    logic [1:0]       inject_data_wr, lat_unmatched, lat_busy;
+    logic [1:0][31:0] inject_data, tx_frames, rx_ok, rx_bad, rx_seq_err, lat_count, lat_sum_lo;
+    logic [1:0][31:0] lat_bin;
+    logic [1:0][15:0] lat_min, lat_max, lat_sum_hi;
+    logic             qpll0_lock_s, tx_done_s, tx_align_error_s;
+    logic [1:0]       block_lock, overflow, rx_done_s, rx_align_error_s, power_good_s, mod_abs_s;
+    logic [1:0]       los_s, tx_fault_s;
+
+    eth_ll_csr #(.EXAMPLE(EXAMPLE)) regs_i (
         .clk(clk), .rst(rst),
-        .s_axil_awaddr(axil_awaddr), .s_axil_awvalid(axil_awvalid), .s_axil_awready(axil_awready),
-        .s_axil_wdata(axil_wdata), .s_axil_wstrb(axil_wstrb), .s_axil_wvalid(axil_wvalid),
-        .s_axil_wready(axil_wready), .s_axil_bresp(axil_bresp), .s_axil_bvalid(axil_bvalid),
-        .s_axil_bready(axil_bready), .s_axil_araddr(axil_araddr), .s_axil_arvalid(axil_arvalid),
+        .s_axil_awaddr(axil_awaddr[7:0]), .s_axil_awvalid(axil_awvalid),
+        .s_axil_awready(axil_awready), .s_axil_wdata(axil_wdata), .s_axil_wstrb(axil_wstrb),
+        .s_axil_wvalid(axil_wvalid), .s_axil_wready(axil_wready), .s_axil_bresp(axil_bresp),
+        .s_axil_bvalid(axil_bvalid), .s_axil_bready(axil_bready),
+        .s_axil_araddr(axil_araddr[7:0]), .s_axil_arvalid(axil_arvalid),
         .s_axil_arready(axil_arready), .s_axil_rdata(axil_rdata), .s_axil_rresp(axil_rresp),
         .s_axil_rvalid(axil_rvalid), .s_axil_rready(axil_rready),
-        .gen_enable(gen_enable_reg), .gt_loopback(loopback_reg), .gt_tx_polarity(tx_polarity_reg),
-        .gt_rx_polarity(rx_polarity_reg), .gt_reset(gt_reset_reg), .frame_len(frame_len),
-        .status(status), .tx_frames(tx_frames), .rx_ok(rx_ok), .rx_bad(rx_bad),
-        .rx_seq_err(rx_seq_err)
+        .scratch(),
+        .ctrl_gen_enable(gen_enable_reg), .ctrl_sfp0_loopback(sfp0_loopback),
+        .ctrl_sfp1_loopback(sfp1_loopback), .ctrl_tx_polarity(tx_polarity_reg),
+        .ctrl_rx_polarity(rx_polarity_reg), .ctrl_gt_reset(gt_reset_reg),
+        .frame_len(frame_len),
+        .status_qpll0_lock(qpll0_lock_s), .status_tx_done(tx_done_s),
+        .status_rx_done(&rx_done_s), .status_block_lock(block_lock),
+        .status_power_good(power_good_s), .status_mod_abs(mod_abs_s), .status_los(los_s),
+        .status_tx_fault(tx_fault_s), .status_cdc_overflow(overflow),
+        .status_tx_align_error(tx_align_error_s), .status_rx_align_error(rx_align_error_s),
+        .tx_frames(tx_frames), .rx_ok(rx_ok), .rx_bad(rx_bad), .rx_seq_err(rx_seq_err),
+        .inject_ctrl_sel(inject_sel), .inject_ctrl_run(inject_run),
+        .inject_ctrl_busy(inject_busy), .inject_frame_len(inject_len),
+        .inject_frame_count(inject_count), .inject_gap(inject_gap), .inject_addr(inject_addr),
+        .inject_data(inject_data), .inject_data_wr(inject_data_wr),
+        .probe_ctrl_cross(probe_cross), .probe_ctrl_freeze(probe_freeze),
+        .probe_ctrl_clear(probe_clear), .probe_ctrl_bin_sel(probe_bin_sel),
+        .lat_min(lat_min), .lat_max(lat_max), .lat_count(lat_count), .lat_sum_lo(lat_sum_lo),
+        .lat_sum_hi(lat_sum_hi), .lat_bin(lat_bin), .lat_status_unmatched(lat_unmatched),
+        .lat_status_busy(lat_busy)
     );
+
+    // The register block decodes 256 bytes; the map repeats above that, as in the BSP example.
+    // Writing inject_data[0] only holds the low half until inject_data[1] stores the word.
+    wire unused_ok = &{1'b0, axil_awaddr[31:8], axil_araddr[31:8], inject_data_wr[0], 1'b0};
 
     // ------------------------------------------------------------------ transceivers
     wire sfp_refclk;
@@ -107,10 +136,10 @@ module top_eth_ll #(
     logic [5:0]  gt_loopback;
     logic [1:0]  gt_tx_polarity, gt_rx_polarity;
 
+    assign gt_loopback = {sfp0_loopback, sfp1_loopback};
     for (genvar p = 0; p < 2; p++) begin : g_gt_ctrl
-        assign gt_loopback[3*(1 - p) +: 3] = loopback_reg[p];
-        assign gt_tx_polarity[1 - p]       = tx_polarity_reg[p];
-        assign gt_rx_polarity[1 - p]       = rx_polarity_reg[p];
+        assign gt_tx_polarity[1 - p] = tx_polarity_reg[p];
+        assign gt_rx_polarity[1 - p] = rx_polarity_reg[p];
     end
 
     gt_sfp_pair #(.BUFFER_BYPASS(GT_BUFFER_BYPASS)) gt_i (
@@ -128,7 +157,37 @@ module top_eth_ll #(
     logic tx_rst;
     bsp_sync_bit #(.INIT(1'b1)) sync_tx_rst (.clk(tx_clk), .d(!tx_done), .q(tx_rst));
 
-    logic [1:0] block_lock, overflow;
+    // Frame injector on SFP1: settings cross into tx_clk as held values, run's rising edge starts it.
+    logic [63:0] inj_tdata;
+    logic [7:0]  inj_tkeep;
+    logic        inj_tvalid, inj_tready, inj_tlast, inj_tuser;
+    logic        inj_sel_tx, inj_run_tx, inj_run_q, inj_busy_tx;
+    logic [15:0] inj_len_tx, inj_count_tx, inj_gap_tx;
+
+    cdc_hold_bus #(.W(50)) sync_inject (
+        .dst_clk(tx_clk),
+        .d({inject_sel, inject_run, inject_len, inject_count, inject_gap}),
+        .q({inj_sel_tx, inj_run_tx, inj_len_tx, inj_count_tx, inj_gap_tx})
+    );
+
+    always_ff @(posedge tx_clk) begin
+        inj_run_q <= inj_run_tx;
+    end
+
+    pkt_inject #(.WORDS(256)) inject_i (
+        .wr_clk(clk), .wr_en(inject_data_wr[1]), .wr_addr(inject_addr),
+        .wr_data({inject_data[1], inject_data[0]}),
+        .clk(tx_clk), .rst(tx_rst), .start(inj_run_tx && !inj_run_q), .len(inj_len_tx),
+        .count(inj_count_tx), .gap(inj_gap_tx), .busy(inj_busy_tx),
+        .m_axis_tdata(inj_tdata), .m_axis_tkeep(inj_tkeep), .m_axis_tvalid(inj_tvalid),
+        .m_axis_tlast(inj_tlast), .m_axis_tuser(inj_tuser), .m_axis_tready(inj_tready)
+    );
+    bsp_sync_bit sync_inj_busy (.clk(clk), .d(inj_busy_tx), .q(inject_busy));
+
+    // Loop latency probes: port p times its received frames from the start of frames sent by
+    // itself (transceiver loopback) or by the other cage (a cable between them).
+    logic [1:0] tx_started, rx_sof, probe_cross_tx, inj_ready;
+    cdc_hold_bus #(.W(2)) sync_cross (.dst_clk(tx_clk), .d(probe_cross), .q(probe_cross_tx));
 
     for (genvar p = 0; p < 2; p++) begin : g_port
         localparam int G = 1 - p;
@@ -148,6 +207,9 @@ module top_eth_ll #(
             .clk(tx_clk), .rst(tx_rst), .rx_clk(rx_clk[G]), .rx_rst(rx_rst),
             .serdes_rx_data(gt_rx_data[64*G +: 64]), .serdes_tx_data(gt_tx_data[64*G +: 64]),
             .gen_enable(gen_enable), .gen_len(gen_len),
+            .inj_sel(p == 1 && inj_sel_tx), .inj_tdata(inj_tdata), .inj_tkeep(inj_tkeep),
+            .inj_tvalid(p == 1 && inj_tvalid), .inj_tlast(inj_tlast), .inj_tuser(inj_tuser),
+            .inj_tready(inj_ready[p]), .tx_started(tx_started[p]), .rx_sof(rx_sof[p]),
             .block_lock(lock_tx), .cdc_overflow(overflow_tx),
             .tx_frames(tx_count), .rx_ok(ok_count), .rx_bad(bad_count), .rx_seq_err(seq_count)
         );
@@ -158,11 +220,21 @@ module top_eth_ll #(
         bsp_cdc_gray_count cdc_seq (.src_clk(tx_clk), .src_count(seq_count), .dst_clk(clk), .dst_count(rx_seq_err[p]));
         bsp_sync_bit sync_lock (.clk(clk), .d(lock_tx), .q(block_lock[p]));
         bsp_sync_bit sync_ovf  (.clk(clk), .d(overflow_tx), .q(overflow[p]));
+
+        lat_meter #(.BINS(256)) meter_i (
+            .clk(tx_clk), .rst(tx_rst),
+            .start(probe_cross_tx[p] ? tx_started[1 - p] : tx_started[p]), .stop(rx_sof[p]),
+            .host_clk(clk), .host_freeze(probe_freeze), .host_clear(probe_clear),
+            .host_bin_sel(probe_bin_sel), .host_min(lat_min[p]), .host_max(lat_max[p]),
+            .host_count(lat_count[p]), .host_sum({lat_sum_hi[p], lat_sum_lo[p]}),
+            .host_bin_count(lat_bin[p]), .host_unmatched(lat_unmatched[p]),
+            .host_busy(lat_busy[p])
+        );
     end
+    assign inj_tready = inj_ready[1];  // port 0 never selects the injector
+    wire unused_ready = &{1'b0, inj_ready[0], 1'b0};
 
     // ------------------------------------------------------------------ status and LEDs
-    logic qpll0_lock_s, tx_done_s, tx_align_error_s;
-    logic [1:0] rx_done_s, rx_align_error_s, power_good_s, mod_abs_s, los_s, tx_fault_s;
     bsp_sync_bit sync_qpll  (.clk(clk), .d(qpll0_lock),     .q(qpll0_lock_s));
     bsp_sync_bit sync_txd   (.clk(clk), .d(tx_done),        .q(tx_done_s));
     bsp_sync_bit sync_txerr (.clk(clk), .d(align_error[0]), .q(tx_align_error_s));
@@ -174,10 +246,6 @@ module top_eth_ll #(
         bsp_sync_bit sync_los   (.clk(clk), .d(sfp_los[p]),           .q(los_s[p]));
         bsp_sync_bit sync_fault (.clk(clk), .d(sfp_tx_fault[p]),      .q(tx_fault_s[p]));
     end
-
-    assign status = {9'd0, rx_align_error_s, tx_align_error_s, overflow, tx_fault_s, los_s,
-                     mod_abs_s, 2'd0, power_good_s, 2'd0, block_lock, 1'b0, &rx_done_s, tx_done_s,
-                     qpll0_lock_s};
 
     logic [26:0] div = '0;
     always_ff @(posedge clk) begin

@@ -41,3 +41,35 @@ What this means for tick-to-trade:
 - **Poisoning works:** `tuser` on the last TX beat sends an inverted FCS, and the receiving MAC flags
   it with `tuser` on its last beat.
 - **Format:** 64-bit data at 161.13 MHz on both sides.
+
+## Measured on the board: loop latency through the transceivers
+
+`make hw-eth-ll-latency` runs the bring-up design in transceiver near-end PMA loopback. Each cage
+times every frame from its start block leaving the MAC (`tx_started`) to the start block arriving
+out of its receive clock crossing (`rx_sof`): transmit gearbox, transceiver TX, transceiver RX,
+receive gearbox, block lock and the clock crossing. The phase between the transmit clock and the
+recovered clock is new after every transceiver reset, so each variant is measured over 20 resets
+with minimum-size frames at line rate (about 143 million frames per variant; full log in
+`docs/evidence/latency_loop.log`).
+
+| Transceiver buffers | Receive synchroniser | Loop latency, cycles (ns) | Mean |
+|---|---|---|---|
+| used | two flops | 20–23 (124–143) | 21.5–21.7 cycles (134 ns) |
+| bypassed | two flops | 14–16 (87–99) | 14.5 cycles (90 ns) |
+| bypassed | one flop | 13–14 (81–87) | 13.5–13.6 cycles (84 ns) |
+
+- **Bypassing the transceiver buffers saves 7.1 cycles (44 ns)** over the TX and RX directions
+  together. Both cages align cleanly after every reset.
+- **The one-flop synchroniser saves 1.0 cycle (6.2 ns)**, as simulated; its MTBF is signed off in
+  `docs/latency_budget.md`.
+- The same loop in simulation, with a one-cycle wire in place of the transceivers, takes 8–10
+  cycles over every bit alignment (`tb/board/test_eth_ll_test_port.py`). So the transceivers
+  themselves (TX plus RX, PMA loopback) take about 14 cycles (87 ns) with their buffers and about
+  7 cycles (43 ns) without, each within a cycle.
+- Adding the bypassed transceivers to the simulated fabric wire-to-wire figure (18–20 cycles)
+  gives an estimated wire-to-wire latency of about 24–26 cycles (150–160 ns) with the one-flop
+  synchroniser. The cable self-loop, which also includes the transmit driver and receive front
+  end, measures it directly.
+
+The bring-up design and the board tests default to the buffers bypassed and the one-flop
+synchroniser.

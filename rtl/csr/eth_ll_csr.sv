@@ -2,14 +2,15 @@
 // do not edit (run `make gen`).
 //
 // Registers of the bring-up design: a frame generator and checker per SFP cage on the low-latency
-// MAC/PCS. The layout matches the BSP's Ethernet example, so the same JTAG test drives both. Port p
-// is SFP0 (p = 0) or SFP1 (p = 1). Counters run freely from reset; take differences.
+// MAC/PCS. Up to 0x3C the layout matches the BSP's Ethernet example, so the same JTAG test drives
+// both; above it are a frame injector on SFP1 and a loop latency probe per port. Port p is SFP0 (p
+// = 0) or SFP1 (p = 1). Counters run freely from reset; take differences.
 //
 // Registers (byte offset; access, bits, field = reset):
 //   0x00 id: Board family, "AS02".
 //        const [31:0]  value = 0x41533032
 //   0x04 version: Register map version, 0xMMMMmmmm.
-//        const [31:0]  value = 0x20000
+//        const [31:0]  value = 0x30000
 //   0x08 example: Design, "E10L" with the transceiver buffers or "E10B" with them bypassed.
 //        const [31:0]  value = 0x4531304c
 //   0x0c scratch: Free for software, to check register access.
@@ -48,6 +49,45 @@
 //        ro    [31:0]  value
 //   0x2c rx_seq_err x2 (stride 0x10): Good frames received out of sequence on port p (lost frames).
 //        ro    [31:0]  value
+//   0x40 inject_ctrl: Frame injector on SFP1.
+//        rw    [0]     sel = 0x0  SFP1 sends the injector's frames instead of its generator's
+//                      (change while idle).
+//        rw    [1]     run = 0x0  Set to send inject_frame.count frames; clear it before the next
+//                      run.
+//        ro    [8]     busy  The injector is sending.
+//   0x44 inject_frame
+//        rw    [15:0]  len = 0x3c  Frame length in bytes.
+//        rw    [31:16] count = 0x1  Frames per run.
+//   0x48 inject_gap: Idle cycles after each injected frame.
+//        rw    [15:0]  value = 0x0
+//   0x4c inject_addr: Buffer word (8 bytes) that the next inject_data[1] write stores.
+//        rw    [7:0]   value = 0x0
+//   0x50 inject_data x2 (stride 0x4): Frame bytes 0-3 (copy 0) and 4-7 (copy 1) of buffer word
+//        inject_addr, byte 0 in bits 7:0. Writing copy 1 stores the word.
+//        wo    [31:0]  value
+//   0x60 probe_ctrl: Loop latency probes, one per receiving port.
+//        rw    [1:0]   cross = 0x0  Per receiving port, time frames sent by the other cage (a cable
+//                      between the cages) instead of its own (transceiver loopback).
+//        rw    [4]     freeze = 0x0  Stop counting so a consistent set is read.
+//        rw    [5]     clear = 0x0  Set, then clear: empty the statistics and histogram.
+//        rw    [15:8]  bin_sel = 0x0  Histogram bin that lat_bin reads.
+//   0x80 lat_min x2 (stride 0x20): Least loop latency in transmit-clock cycles seen by port p.
+//        ro    [15:0]  value
+//   0x84 lat_max x2 (stride 0x20): Greatest loop latency seen by port p.
+//        ro    [15:0]  value
+//   0x88 lat_count x2 (stride 0x20): Loop latency samples taken by port p.
+//        ro    [31:0]  value
+//   0x8c lat_sum_lo x2 (stride 0x20): Sum of port p's samples, bits 31:0.
+//        ro    [31:0]  value
+//   0x90 lat_sum_hi x2 (stride 0x20): Sum of port p's samples, bits 47:32.
+//        ro    [15:0]  value
+//   0x94 lat_bin x2 (stride 0x20): Samples of port p in histogram bin probe_ctrl.bin_sel (bin 255
+//        holds every larger value); read while frozen.
+//        ro    [31:0]  value
+//   0x98 lat_status x2 (stride 0x20)
+//        ro    [0]     unmatched  A frame start and end did not pair up; the samples are not
+//                      trustworthy.
+//        ro    [1]     busy  The statistics are being cleared.
 // Parameters : EXAMPLE
 // Latency    : read data 2 cycles after the AR handshake cycle; a write lands at the end
 //              of the cycle after the later of the AW and W handshakes, wo strobes and
@@ -110,7 +150,41 @@ module eth_ll_csr #(
 
     input  wire  [1:0][31:0] rx_bad,
 
-    input  wire  [1:0][31:0] rx_seq_err
+    input  wire  [1:0][31:0] rx_seq_err,
+
+    output logic             inject_ctrl_sel,
+    output logic             inject_ctrl_run,
+    input  wire              inject_ctrl_busy,
+
+    output logic [15:0]      inject_frame_len,
+    output logic [15:0]      inject_frame_count,
+
+    output logic [15:0]      inject_gap,
+
+    output logic [7:0]       inject_addr,
+
+    output logic [1:0][31:0] inject_data,
+    output logic [1:0]       inject_data_wr,
+
+    output logic [1:0]       probe_ctrl_cross,
+    output logic             probe_ctrl_freeze,
+    output logic             probe_ctrl_clear,
+    output logic [7:0]       probe_ctrl_bin_sel,
+
+    input  wire  [1:0][15:0] lat_min,
+
+    input  wire  [1:0][15:0] lat_max,
+
+    input  wire  [1:0][31:0] lat_count,
+
+    input  wire  [1:0][31:0] lat_sum_lo,
+
+    input  wire  [1:0][15:0] lat_sum_hi,
+
+    input  wire  [1:0][31:0] lat_bin,
+
+    input  wire  [1:0]       lat_status_unmatched,
+    input  wire  [1:0]       lat_status_busy
 );
 
     logic        reg_wr, reg_rd, reg_werr, reg_rerr;
@@ -194,6 +268,104 @@ module eth_ll_csr #(
         end
     end
 
+    // inject_ctrl at 0x40
+    wire wr_inject_ctrl = reg_wr && reg_waddr == 8'h40;
+
+    always_ff @(posedge clk) begin
+        if (wr_inject_ctrl) begin
+            inject_ctrl_sel <= (inject_ctrl_sel & ~wmask[0]) | wbits[0];
+            inject_ctrl_run <= (inject_ctrl_run & ~wmask[1]) | wbits[1];
+        end
+        if (rst) begin
+            inject_ctrl_sel <= 1'h0;
+            inject_ctrl_run <= 1'h0;
+        end
+    end
+
+    // inject_frame at 0x44
+    wire wr_inject_frame = reg_wr && reg_waddr == 8'h44;
+
+    always_ff @(posedge clk) begin
+        if (wr_inject_frame) begin
+            inject_frame_len <= (inject_frame_len & ~wmask[15:0]) | wbits[15:0];
+            inject_frame_count <= (inject_frame_count & ~wmask[31:16]) | wbits[31:16];
+        end
+        if (rst) begin
+            inject_frame_len <= 16'h003c;
+            inject_frame_count <= 16'h0001;
+        end
+    end
+
+    // inject_gap at 0x48
+    wire wr_inject_gap = reg_wr && reg_waddr == 8'h48;
+
+    always_ff @(posedge clk) begin
+        if (wr_inject_gap) begin
+            inject_gap <= (inject_gap & ~wmask[15:0]) | wbits[15:0];
+        end
+        if (rst) begin
+            inject_gap <= 16'h0000;
+        end
+    end
+
+    // inject_addr at 0x4c
+    wire wr_inject_addr = reg_wr && reg_waddr == 8'h4c;
+
+    always_ff @(posedge clk) begin
+        if (wr_inject_addr) begin
+            inject_addr <= (inject_addr & ~wmask[7:0]) | wbits[7:0];
+        end
+        if (rst) begin
+            inject_addr <= 8'h00;
+        end
+    end
+
+    // inject_data[0] at 0x50
+    wire wr_inject_data_0 = reg_wr && reg_waddr == 8'h50;
+
+    always_ff @(posedge clk) begin
+        inject_data_wr[0] <= wr_inject_data_0;
+        if (wr_inject_data_0) begin
+            inject_data[0] <= reg_wdata[31:0];
+        end
+        if (rst) begin
+            inject_data[0] <= 32'h00000000;
+            inject_data_wr[0] <= 1'b0;
+        end
+    end
+
+    // inject_data[1] at 0x54
+    wire wr_inject_data_1 = reg_wr && reg_waddr == 8'h54;
+
+    always_ff @(posedge clk) begin
+        inject_data_wr[1] <= wr_inject_data_1;
+        if (wr_inject_data_1) begin
+            inject_data[1] <= reg_wdata[31:0];
+        end
+        if (rst) begin
+            inject_data[1] <= 32'h00000000;
+            inject_data_wr[1] <= 1'b0;
+        end
+    end
+
+    // probe_ctrl at 0x60
+    wire wr_probe_ctrl = reg_wr && reg_waddr == 8'h60;
+
+    always_ff @(posedge clk) begin
+        if (wr_probe_ctrl) begin
+            probe_ctrl_cross <= (probe_ctrl_cross & ~wmask[1:0]) | wbits[1:0];
+            probe_ctrl_freeze <= (probe_ctrl_freeze & ~wmask[4]) | wbits[4];
+            probe_ctrl_clear <= (probe_ctrl_clear & ~wmask[5]) | wbits[5];
+            probe_ctrl_bin_sel <= (probe_ctrl_bin_sel & ~wmask[15:8]) | wbits[15:8];
+        end
+        if (rst) begin
+            probe_ctrl_cross <= 2'h0;
+            probe_ctrl_freeze <= 1'h0;
+            probe_ctrl_clear <= 1'h0;
+            probe_ctrl_bin_sel <= 8'h00;
+        end
+    end
+
     // Read multiplexer and address decode; unmapped addresses answer SLVERR.
     always_comb begin
         reg_rdata = '0;
@@ -203,7 +375,7 @@ module eth_ll_csr #(
                 reg_rdata[31:0] = 32'h41533032;
             end
             8'h04: begin
-                reg_rdata[31:0] = 32'h00020000;
+                reg_rdata[31:0] = 32'h00030000;
             end
             8'h08: begin
                 reg_rdata[31:0] = EXAMPLE;
@@ -259,6 +431,75 @@ module eth_ll_csr #(
             8'h3c: begin
                 reg_rdata[31:0] = rx_seq_err[1];
             end
+            8'h40: begin
+                reg_rdata[0] = inject_ctrl_sel;
+                reg_rdata[1] = inject_ctrl_run;
+                reg_rdata[8] = inject_ctrl_busy;
+            end
+            8'h44: begin
+                reg_rdata[15:0] = inject_frame_len;
+                reg_rdata[31:16] = inject_frame_count;
+            end
+            8'h48: begin
+                reg_rdata[15:0] = inject_gap;
+            end
+            8'h4c: begin
+                reg_rdata[7:0] = inject_addr;
+            end
+            8'h50: begin
+            end
+            8'h54: begin
+            end
+            8'h60: begin
+                reg_rdata[1:0] = probe_ctrl_cross;
+                reg_rdata[4] = probe_ctrl_freeze;
+                reg_rdata[5] = probe_ctrl_clear;
+                reg_rdata[15:8] = probe_ctrl_bin_sel;
+            end
+            8'h80: begin
+                reg_rdata[15:0] = lat_min[0];
+            end
+            8'ha0: begin
+                reg_rdata[15:0] = lat_min[1];
+            end
+            8'h84: begin
+                reg_rdata[15:0] = lat_max[0];
+            end
+            8'ha4: begin
+                reg_rdata[15:0] = lat_max[1];
+            end
+            8'h88: begin
+                reg_rdata[31:0] = lat_count[0];
+            end
+            8'ha8: begin
+                reg_rdata[31:0] = lat_count[1];
+            end
+            8'h8c: begin
+                reg_rdata[31:0] = lat_sum_lo[0];
+            end
+            8'hac: begin
+                reg_rdata[31:0] = lat_sum_lo[1];
+            end
+            8'h90: begin
+                reg_rdata[15:0] = lat_sum_hi[0];
+            end
+            8'hb0: begin
+                reg_rdata[15:0] = lat_sum_hi[1];
+            end
+            8'h94: begin
+                reg_rdata[31:0] = lat_bin[0];
+            end
+            8'hb4: begin
+                reg_rdata[31:0] = lat_bin[1];
+            end
+            8'h98: begin
+                reg_rdata[0] = lat_status_unmatched[0];
+                reg_rdata[1] = lat_status_busy[0];
+            end
+            8'hb8: begin
+                reg_rdata[0] = lat_status_unmatched[1];
+                reg_rdata[1] = lat_status_busy[1];
+            end
             default: reg_rerr = 1'b1;
         endcase
     end
@@ -267,7 +508,10 @@ module eth_ll_csr #(
         case (reg_waddr)
             8'h00, 8'h04, 8'h08, 8'h0c, 8'h10, 8'h14,
             8'h18, 8'h20, 8'h30, 8'h24, 8'h34, 8'h28,
-            8'h38, 8'h2c, 8'h3c: reg_werr = 1'b0;
+            8'h38, 8'h2c, 8'h3c, 8'h40, 8'h44, 8'h48,
+            8'h4c, 8'h50, 8'h54, 8'h60, 8'h80, 8'ha0,
+            8'h84, 8'ha4, 8'h88, 8'ha8, 8'h8c, 8'hac,
+            8'h90, 8'hb0, 8'h94, 8'hb4, 8'h98, 8'hb8: reg_werr = 1'b0;
             default: reg_werr = 1'b1;
         endcase
     end

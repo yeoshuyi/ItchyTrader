@@ -1,8 +1,9 @@
 block: eth_ll
 description: >
   Registers of the bring-up design: a frame generator and checker per SFP cage on the low-latency
-  MAC/PCS. The layout matches the BSP's Ethernet example, so the same JTAG test drives both.
-  Port p is SFP0 (p = 0) or SFP1 (p = 1). Counters run freely from reset; take differences.
+  MAC/PCS. Up to 0x3C the layout matches the BSP's Ethernet example, so the same JTAG test drives
+  both; above it are a frame injector on SFP1 and a loop latency probe per port. Port p is SFP0
+  (p = 0) or SFP1 (p = 1). Counters run freely from reset; take differences.
 address_bits: 8
 registers:
   - name: id
@@ -14,7 +15,7 @@ registers:
     offset: 0x04
     description: Register map version, 0xMMMMmmmm.
     fields:
-      - {name: value, bits: [31, 0], access: const, reset: 0x00020000}
+      - {name: value, bits: [31, 0], access: const, reset: 0x00030000}
   - name: example
     offset: 0x08
     description: Design, "E10L" with the transceiver buffers or "E10B" with them bypassed.
@@ -96,3 +97,107 @@ registers:
     description: Good frames received out of sequence on port p (lost frames).
     fields:
       - {name: value, bits: [31, 0], access: ro}
+  - name: inject_ctrl
+    offset: 0x40
+    description: Frame injector on SFP1.
+    fields:
+      - name: sel
+        bits: 0
+        access: rw
+        description: SFP1 sends the injector's frames instead of its generator's (change while idle).
+      - name: run
+        bits: 1
+        access: rw
+        description: Set to send inject_frame.count frames; clear it before the next run.
+      - {name: busy, bits: 8, access: ro, description: The injector is sending.}
+  - name: inject_frame
+    offset: 0x44
+    fields:
+      - {name: len, bits: [15, 0], access: rw, reset: 60, description: Frame length in bytes.}
+      - {name: count, bits: [31, 16], access: rw, reset: 1, description: Frames per run.}
+  - name: inject_gap
+    offset: 0x48
+    description: Idle cycles after each injected frame.
+    fields:
+      - {name: value, bits: [15, 0], access: rw}
+  - name: inject_addr
+    offset: 0x4C
+    description: Buffer word (8 bytes) that the next inject_data[1] write stores.
+    fields:
+      - {name: value, bits: [7, 0], access: rw}
+  - name: inject_data
+    offset: 0x50
+    count: 2
+    stride: 0x4
+    description: Frame bytes 0-3 (copy 0) and 4-7 (copy 1) of buffer word inject_addr, byte 0 in
+      bits 7:0. Writing copy 1 stores the word.
+    fields:
+      - {name: value, bits: [31, 0], access: wo}
+  - name: probe_ctrl
+    offset: 0x60
+    description: Loop latency probes, one per receiving port.
+    fields:
+      - name: cross
+        bits: [1, 0]
+        access: rw
+        description: Per receiving port, time frames sent by the other cage (a cable between the
+          cages) instead of its own (transceiver loopback).
+      - {name: freeze, bits: 4, access: rw, description: Stop counting so a consistent set is read.}
+      - name: clear
+        bits: 5
+        access: rw
+        description: "Set, then clear: empty the statistics and histogram."
+      - {name: bin_sel, bits: [15, 8], access: rw, description: Histogram bin that lat_bin reads.}
+  - name: lat_min
+    offset: 0x80
+    count: 2
+    stride: 0x20
+    description: Least loop latency in transmit-clock cycles seen by port p.
+    fields:
+      - {name: value, bits: [15, 0], access: ro}
+  - name: lat_max
+    offset: 0x84
+    count: 2
+    stride: 0x20
+    description: Greatest loop latency seen by port p.
+    fields:
+      - {name: value, bits: [15, 0], access: ro}
+  - name: lat_count
+    offset: 0x88
+    count: 2
+    stride: 0x20
+    description: Loop latency samples taken by port p.
+    fields:
+      - {name: value, bits: [31, 0], access: ro}
+  - name: lat_sum_lo
+    offset: 0x8C
+    count: 2
+    stride: 0x20
+    description: Sum of port p's samples, bits 31:0.
+    fields:
+      - {name: value, bits: [31, 0], access: ro}
+  - name: lat_sum_hi
+    offset: 0x90
+    count: 2
+    stride: 0x20
+    description: Sum of port p's samples, bits 47:32.
+    fields:
+      - {name: value, bits: [15, 0], access: ro}
+  - name: lat_bin
+    offset: 0x94
+    count: 2
+    stride: 0x20
+    description: Samples of port p in histogram bin probe_ctrl.bin_sel (bin 255 holds every larger
+      value); read while frozen.
+    fields:
+      - {name: value, bits: [31, 0], access: ro}
+  - name: lat_status
+    offset: 0x98
+    count: 2
+    stride: 0x20
+    fields:
+      - name: unmatched
+        bits: 0
+        access: ro
+        description: A frame start and end did not pair up; the samples are not trustworthy.
+      - {name: busy, bits: 1, access: ro, description: The statistics are being cleared.}

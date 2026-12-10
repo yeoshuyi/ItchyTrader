@@ -8,7 +8,6 @@ lint_off -rule UNUSEDLOOP
 // The BSP library is linted in its own repository.
 lint_off -file "*/bsp/lib/rtl/*"
 lint_off -file "*/bsp/lib/lint/*"
-lint_off -file "*/bsp/examples/*"
 // IP port stubs have no logic.
 lint_off -file "*/tb/stubs/*"
 // Every package is compiled with every module, so a module never uses all of a package's items.

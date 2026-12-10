@@ -1,13 +1,14 @@
 # Build the bring-up bitstream (top_eth_ll) with the BSP's non-project flow.
 #   vivado -mode batch -source scripts/build_eth_ll.tcl -tclargs <out_dir> [SYNC_STAGES] [GT_BYPASS]
-# GT_BYPASS = 1 builds with the transceiver TX and RX buffers bypassed. Besides the BSP reports,
+# The defaults (SYNC_STAGES 1, GT_BYPASS 1) are the lowest-latency variant: a one-flop receive
+# synchroniser and the transceiver TX and RX buffers bypassed. Besides the BSP reports,
 # writes to <out_dir>: routed.dcp, cdc.rpt, mtbf.rpt (synchroniser MTBF) and settle.rpt.
 
 set root [file normalize [file join [file dirname [info script]] ..]]
 source [file join $root bsp scripts tcl as02mc04_build.tcl]
 set out    [file normalize [lindex $argv 0]]
-set sync   [expr {[llength $argv] > 1 ? [lindex $argv 1] : 2}]
-set bypass [expr {[llength $argv] > 2 ? [lindex $argv 2] : 0}]
+set sync   [expr {[llength $argv] > 1 ? [lindex $argv 1] : 1}]
+set bypass [expr {[llength $argv] > 2 ? [lindex $argv 2] : 1}]
 
 # Metastability settling time of every receive clock-crossing pointer bit: the setup slack of each
 # synchroniser stage, summed along the chain. report_synchronizer_mtbf uses the same quantity but
@@ -34,10 +35,13 @@ foreach f [lsort [glob [file join $root rtl l0_eth *.sv]]] { lappend sources $f 
 foreach m {eth_ll_test_port gt_sfp_pair top_eth_ll} {
     lappend sources [file join $root rtl board $m.sv]
 }
+foreach m {csr_axil cdc_hold_bus lat_probe lat_stats lat_meter pkt_inject} {
+    lappend sources [file join $root rtl l3_infra $m.sv]
+}
+lappend sources [file join $root rtl csr eth_ll_csr.sv]
 foreach m {bsp_sync_bit bsp_cdc_gray_count bsp_crc32_word bsp_eth_pkt_gen bsp_eth_pkt_check} {
     lappend sources [file join $root bsp lib rtl $m.sv]
 }
-lappend sources [file join $root bsp examples eth_sfp rtl eth_sfp_regs.sv]
 set gt_ip [file join $root ip [expr {$bypass ? "gt_sfp_byp.tcl" : "gt_sfp.tcl"}]]
 
 bsp::build -top top_eth_ll \

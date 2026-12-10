@@ -1,0 +1,77 @@
+protocol: soupbintcp
+description: >-
+  SoupBinTCP session layer of the order-entry connection. Every packet is a 2-byte length (of the
+  type byte and payload) followed by the packet type and its fields; OUCH messages travel in
+  unsequenced (client to server) and sequenced (server to client) data packets.
+status: unverified
+source: SoupBinTCP 3.0 specification (as used by SGX Titan OUCH)
+messages:
+  - name: packet_header
+    variable: true
+    description: Precedes every packet; the packet type and payload follow.
+    fields:
+      - {name: packet_length, offset: 0, size: 2, kind: uint}
+
+  - name: debug
+    type: "+"
+    variable: true
+    description: Free-form text, either direction.
+    fields: []
+
+  - name: login_accepted
+    type: A
+    description: Server to client.
+    fields:
+      - {name: session, offset: 1, size: 10, kind: alpha}
+      - name: sequence_number
+        offset: 11
+        size: 20
+        kind: numeric
+        description: Sequence number of the next sequenced message.
+
+  - name: login_rejected
+    type: J
+    description: Server to client; A = not authorised, S = session not available.
+    fields:
+      - {name: reject_reason_code, offset: 1, size: 1, kind: alpha}
+
+  - name: sequenced_data
+    type: S
+    variable: true
+    description: Server to client; one OUCH message follows.
+    fields: []
+
+  - name: server_heartbeat
+    type: H
+    description: Server to client after a second without other packets.
+    fields: []
+
+  - name: end_of_session
+    type: Z
+    description: Server to client; no more sequenced messages in this session.
+    fields: []
+
+  - name: login_request
+    type: L
+    description: Client to server.
+    fields:
+      - {name: username, offset: 1, size: 6, kind: alpha}
+      - {name: password, offset: 7, size: 10, kind: alpha}
+      - {name: requested_session, offset: 17, size: 10, kind: alpha, description: Blank for the current one.}
+      - {name: requested_sequence_number, offset: 27, size: 20, kind: numeric}
+
+  - name: unsequenced_data
+    type: U
+    variable: true
+    description: Client to server; one OUCH message follows.
+    fields: []
+
+  - name: client_heartbeat
+    type: R
+    description: Client to server after a second without other packets.
+    fields: []
+
+  - name: logout_request
+    type: O
+    description: Client to server.
+    fields: []

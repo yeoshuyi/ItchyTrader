@@ -1,0 +1,32 @@
+protocol: moldudp64
+description: >-
+  MoldUDP64 framing of the market-data feed: a header with the session and the sequence number of
+  the first message, then length-prefixed message blocks. Requests ask the re-request server to
+  send messages again.
+status: unverified
+source: MoldUDP64 Protocol Specification (as used by the SGX Titan market-data feed)
+messages:
+  - name: downstream_header
+    description: >-
+      Starts every packet. A message count of 0 is a heartbeat; 0xFFFF ends the session.
+    fields:
+      - {name: session, offset: 0, size: 10, kind: alpha}
+      - name: sequence_number
+        offset: 10
+        size: 8
+        kind: uint
+        description: Sequence number of the first message in the packet.
+      - {name: message_count, offset: 18, size: 2, kind: uint}
+
+  - name: message_block
+    variable: true
+    description: Precedes each message; the message bytes follow.
+    fields:
+      - {name: message_length, offset: 0, size: 2, kind: uint}
+
+  - name: request
+    description: Asks for messages again, from a sequence number on.
+    fields:
+      - {name: session, offset: 0, size: 10, kind: alpha}
+      - {name: sequence_number, offset: 10, size: 8, kind: uint}
+      - {name: requested_message_count, offset: 18, size: 2, kind: uint}

@@ -1,0 +1,63 @@
+# Build the bring-up bitstream (top_eth_ll) with the BSP's non-project flow.
+#   vivado -mode batch -source scripts/build_eth_ll.tcl -tclargs <out_dir> [SYNC_STAGES] [GT_BYPASS]
+# GT_BYPASS = 1 builds with the transceiver TX and RX buffers bypassed. Besides the BSP reports,
+# writes to <out_dir>: routed.dcp, cdc.rpt, mtbf.rpt (synchroniser MTBF) and settle.rpt.
+
+set root [file normalize [file join [file dirname [info script]] ..]]
+source [file join $root bsp scripts tcl as02mc04_build.tcl]
+set out    [file normalize [lindex $argv 0]]
+set sync   [expr {[llength $argv] > 1 ? [lindex $argv 1] : 2}]
+set bypass [expr {[llength $argv] > 2 ? [lindex $argv 2] : 0}]
+
+# Metastability settling time of every receive clock-crossing pointer bit: the setup slack of each
+# synchroniser stage, summed along the chain. report_synchronizer_mtbf uses the same quantity but
+# only recognises chains of two or more flops, so a one-flop build needs this report instead.
+proc report_settle {file stages} {
+    set fh [open $file w]
+    puts $fh [format "%-70s %-16s %s" "first synchroniser flop" "stage slack (ns)" "settle (ns)"]
+    set cells [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ *cdc_i/*_sync_reg*}]
+    foreach cell [lsort $cells] {
+        if {![regexp {^(.*_sync_reg)\[0\]\[(\d+)\]$} $cell -> base bit]} { continue }
+        set slacks {}
+        for {set s 0} {$s < $stages} {incr s} {
+            set stage [get_cells -hierarchical -filter "NAME == ${base}\[$s\]\[$bit\]"]
+            lappend slacks [get_property SLACK [get_timing_paths -from $stage -setup -max_paths 1]]
+        }
+        set total [expr [join $slacks +]]
+        puts $fh [format "%-70s %-16s %.3f" $cell [join $slacks ,] $total]
+    }
+    close $fh
+}
+
+set sources {}
+foreach f [lsort [glob [file join $root rtl l0_eth *.sv]]] { lappend sources $f }
+foreach m {eth_ll_test_port gt_sfp_pair top_eth_ll} {
+    lappend sources [file join $root rtl board $m.sv]
+}
+foreach m {bsp_sync_bit bsp_cdc_gray_count bsp_crc32_word bsp_eth_pkt_gen bsp_eth_pkt_check} {
+    lappend sources [file join $root bsp lib rtl $m.sv]
+}
+lappend sources [file join $root bsp examples eth_sfp rtl eth_sfp_regs.sv]
+set gt_ip [file join $root ip [expr {$bypass ? "gt_sfp_byp.tcl" : "gt_sfp.tcl"}]]
+
+bsp::build -top top_eth_ll \
+    -generics [list SYNC_STAGES=$sync GT_BUFFER_BYPASS=$bypass] \
+    -sources $sources \
+    -xdc {clk_sys clk_sfp_ref sfp_gt sfp_ctrl} \
+    -extra_xdc [list [file join $root constraints eth_ll.xdc]] \
+    -ips [list [file join $root bsp examples eth_sfp ip jtag_axi_0.tcl] $gt_ip] \
+    -out $out
+
+# A bus-skew constraint that matches no path constrains nothing; treat it as a build error.
+set fh [open [file join $out bus_skew.rpt]]
+set skew [read $fh]
+close $fh
+if {[string first "No bus skew paths found" $skew] >= 0} {
+    error "ETH-LL-BUILD: a set_bus_skew constraint matches no path (see bus_skew.rpt)"
+}
+
+write_checkpoint -force [file join $out routed.dcp]
+report_cdc -details -file [file join $out cdc.rpt]
+report_synchronizer_mtbf -file [file join $out mtbf.rpt]
+report_settle [file join $out settle.rpt] $sync
+puts "ETH-LL-BUILD: done $out"

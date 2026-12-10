@@ -65,6 +65,25 @@ Every cycle saved on the trigger path moves the order's end earlier, so it shrin
 
 | Lever | Saves | Cost |
 |---|---|---|
-| One-flop synchroniser (`SYNC_STAGES = 1`) | 1 cycle | needs MTBF sign-off from `report_synchronizer_mtbf` on the full build |
+| One-flop synchroniser (`SYNC_STAGES = 1`) | 1 cycle | built and run on the board; MTBF signed off (below) |
 | Start the preamble on a partial match of the trigger bytes | 1 cycle on lane-0 frames | runt fragments on the wire when the last byte does not match |
-| GTY buffer bypass (TX and RX) | to be measured | phase-alignment bring-up on hardware |
+| GTY buffer bypass (TX and RX), `GT_BYPASS = 1` | to be measured on the board | built and run on the board; phase alignment completes cleanly on both cages |
+
+The default for both is chosen from the measured loop latency.
+
+## One-flop synchroniser MTBF
+
+`report_synchronizer_mtbf` only recognises chains of two or more flops, so the one-flop build is
+signed off from its routed settling time instead. The build writes `settle.rpt`: for every pointer
+bit of the receive clock crossing, the setup slack left after the synchroniser flop.
+
+- On the two-flop build this report agrees with Vivado's own settling times to within 0.05 ns.
+- Fitting Vivado's MTBF figures for that build (189 synchronisers) gives the device's
+  metastability constants: a resolution time constant of 52.9 ps, with every row within a factor
+  of 65 of the fit.
+- The one-flop build leaves at least 3.0 ns of settling time on every bit.
+- With every bit toggling at 80 M/s (the fastest pointer bit toggles at half the clock rate), the
+  factor of 65 against us and 0.05 ns taken off every settling time, the two crossings together
+  give an MTBF of 1.2 x 10^15 years, against a requirement of 1000 years.
+- The FIFO's LUTRAM data is read as soon as the pointer has crossed, so that path is held to one
+  clock period by constraint (it routes in about 3 ns).

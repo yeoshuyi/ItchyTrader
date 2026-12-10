@@ -9,13 +9,15 @@
 // wr_rst only stops writes; the pointers are never reset across the crossing. rd_rst flushes the
 // read side by jumping to the synchronised write pointer, so either side can reset on its own.
 // Parameters : DEPTH (power of 2, >= 8: the writer sees the read pointer a full pointer round trip
-//              late, up to 2 x (SYNC_STAGES + 1) cycles, and must not mistake that for full), SYNC_STAGES (1 or 2 flip-flops on each pointer crossing;
-//              1 saves a cycle and needs MTBF sign-off in the timing reports)
+//              late, up to 2 x (SYNC_STAGES + 1) cycles, and must not mistake that for full),
+//              SYNC_STAGES (1 or 2 flip-flops on each pointer crossing; 1 saves a cycle and needs
+//              MTBF sign-off from the routed settling time)
 // Latency    : write edge -> rd_valid after SYNC_STAGES to SYNC_STAGES + 1 read edges (phase)
 // Back-press.: none on either side
 // Resources  : DEPTH x 66 LUTRAM bits, 2 x (log2(DEPTH) + 1) x (2 + SYNC_STAGES) flip-flops
-// Constraints: set_max_delay -datapath_only of one read period on wr_gray -> rd_sync, and of one
-//              write period on rd_gray -> wr_sync
+// Constraints: set_bus_skew below one read period on wr_gray -> wr_sync[0], and below one write
+//              period on rd_gray -> rd_sync[0], so a pointer is never sampled half-updated.
+//              With the two clocks in asynchronous clock groups, a set_max_delay is overridden.
 
 `default_nettype none
 

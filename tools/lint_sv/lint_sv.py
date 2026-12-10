@@ -13,7 +13,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from tb.runner import LINT_CONFIG, RTL, packages, rtl_dirs
+from tb.runner import BOARD_STUBS, LINT_CONFIG, RTL, packages, rtl_dirs
 
 
 def modules(rtl: Path = RTL) -> list[Path]:
@@ -28,6 +28,8 @@ def command(module: Path) -> list[str]:
     for d in rtl_dirs():
         cmd += ["-y", str(d)]
     cmd += [str(p) for p in packages()]
+    if module.parent.name == "board":
+        cmd += [str(p) for p in BOARD_STUBS]
     cmd.append(str(module))
     return cmd
 

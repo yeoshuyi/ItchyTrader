@@ -5,7 +5,8 @@
 - rw fields: random write and read back, byte strobes, and the value on the output port;
 - ro fields: random values on the input port read back;
 - w1c fields: `_set` pulses make bits sticky, writing 1 clears exactly those bits;
-- wo fields: one write gives one `<register>_wr` pulse with the written value, and reads 0;
+- wo fields: one write gives one `<register>_wr` pulse with the written value (only the strobed
+  bytes change), and reads 0;
 - unmapped addresses answer SLVERR on read and write.
 """
 
@@ -170,8 +171,19 @@ class _Checker:
         value = self.rng.getrandbits(32)
         assert await self.write(reg.address(index), value) == OKAY
         await ClockCycles(self.dut.clk, 4)
-        watcher.cancel()
         assert pulses == [{f.name: f.get(value) for f in wo}], f"{reg.name}[{index}] strobe"
+        # A partial write changes only the strobed bytes, and still pulses the strobe.
+        first = self.rng.randrange(WORD_BYTES)
+        strobe = (1 << self.rng.randrange(first + 1, WORD_BYTES + 1)) - (1 << first)
+        mask = sum(0xFF << 8 * b for b in range(WORD_BYTES) if strobe >> b & 1)
+        update = self.rng.getrandbits(32)
+        assert await self.write(reg.address(index), update, strobe) == OKAY
+        await ClockCycles(self.dut.clk, 4)
+        watcher.cancel()
+        merged = (value & ~mask) | (update & mask)
+        assert pulses[1:] == [{f.name: f.get(merged) for f in wo}], (
+            f"{reg.name}[{index}] write with strobe {strobe:#x}"
+        )
         await self.check_read(reg, index)
 
     async def unmapped(self) -> None:

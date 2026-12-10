@@ -42,13 +42,17 @@ comma.
 | `rw` | reads and writes (byte strobes honoured) | output with the value |
 | `ro` | reads | input |
 | `w1c` | reads; writing 1 clears a bit | output with the sticky value, `<port>_set` input |
-| `wo` | writes; reads 0 | output with the last written value, `<register>_wr` one-cycle strobe |
+| `wo` | writes (byte strobes honoured); reads 0 | output with the last written value, `<register>_wr` one-cycle strobe |
 | `const` | reads | none; `param: true` makes it a module parameter (YAML value as default) |
 
 A field's port is `<register>_<field>`, or just `<register>` for a register whose only field is
 called `value`. Register copies (`count` > 1) give packed array ports, `[count-1:0][width-1:0]`.
 Reads or writes of an address with no register answer SLVERR; writes to read-only registers are
 ignored.
+
+`<register>_wr` pulses on every write to the register, whichever bytes it strobes, in the same
+cycle as the new field values appear. Logic that only needs a command bit should act on that bit
+together with the strobe, so that a write which leaves the bit at 0 does nothing.
 
 ## Using a block from Python
 

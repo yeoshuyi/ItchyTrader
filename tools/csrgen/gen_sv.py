@@ -91,9 +91,9 @@ def _header(block: Block, source: str) -> list[str]:
     params = [param_name(r, f) for r in block.registers for f in r.fields if f.param]
     lines += [
         f"// Parameters : {', '.join(params) if params else 'none'}",
-        "// Latency    : read data 2 cycles after the AR handshake cycle; a write lands at the end",
-        "//              of the cycle after the later of the AW and W handshakes, wo strobes and",
-        "//              w1c clears 1 cycle after that",
+        "// Latency    : read data 2 cycles after the AR handshake cycle; a write changes rw, w1c",
+        "//              and wo fields, and pulses the _wr strobes, at the end of the cycle after",
+        "//              the later of the AW and W handshakes",
         "// Back-press.: one read and one write in flight (csr_axil)",
         "// Resources  : one flip-flop per rw, w1c and wo bit, the read multiplexer, csr_axil",
     ]
@@ -183,10 +183,8 @@ def _write_logic(block: Block) -> list[str]:
             for f in written:
                 q = _at(value_port(reg, f), reg, i)
                 r = _range(f)
-                if f.access is Access.RW:
+                if f.access in (Access.RW, Access.WO):
                     data_updates.append(f"{q} <= ({q} & ~wmask{r}) | wbits{r};")
-                elif f.access is Access.WO:
-                    data_updates.append(f"{q} <= reg_wdata{r};")
                 else:
                     s = _at(set_port(reg, f), reg, i)
                     zero = _literal(f.width, 0)

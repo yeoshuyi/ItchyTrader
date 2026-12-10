@@ -1,0 +1,23 @@
+protocol: demo
+description: Self-test protocol with every field kind, an untyped record and a variable message.
+status: unverified
+source: Nothing; a test fixture.
+messages:
+  - name: header
+    description: An untyped record.
+    fields:
+      - {name: session, offset: 0, size: 10, kind: alpha}
+      - {name: sequence, offset: 10, size: 8, kind: uint}
+  - name: quote
+    type: Q
+    description: Every kind.
+    fields:
+      - {name: book, offset: 1, size: 4, kind: uint}
+      - {name: price, offset: 5, size: 4, kind: int, none: 0x80000000}
+      - {name: symbol, offset: 9, size: 6, kind: alpha}
+      - {name: count, offset: 15, size: 5, kind: numeric}
+  - name: data
+    type: D
+    variable: true
+    description: A payload follows.
+    fields: []

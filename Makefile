@@ -21,7 +21,7 @@ SW_DIRS := $(wildcard sw tools)
 help:
 	@echo "make venv          create .venv with the simulation and dev tools (uv sync)"
 	@echo "make lint          Verilator lint, testbench map, ruff, mypy, shellcheck"
-	@echo "make gen           regenerate register blocks and maps from csr/*.yaml"
+	@echo "make gen           regenerate register blocks (csr/*.yaml) and protocol tables (proto/*.yaml)"
 	@echo "make gen-check     fail if any generated file differs from its YAML"
 	@echo "make sim           cocotb testbenches (pytest tb/)"
 	@echo "make test-sw       host software and tool tests (pytest sw/ tools/)"
@@ -54,9 +54,11 @@ lint-sh:
 
 gen:
 	$(PYTHON) -m tools.csrgen.csrgen
+	$(PYTHON) -m tools.protogen.protogen
 
 gen-check:
 	$(PYTHON) -m tools.csrgen.csrgen --check
+	$(PYTHON) -m tools.protogen.protogen --check
 
 sim:
 	$(if $(SIM_DIRS),$(PYTHON) -m pytest -n auto $(SIM_DIRS),@echo "sim: no testbenches yet")

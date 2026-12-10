@@ -106,5 +106,27 @@ async def start_is_ignored_while_busy(dut: Any) -> None:
     assert beats == 16, "one start sends exactly count frames of 8 beats"
 
 
+@cocotb.test()
+async def a_length_beyond_the_buffer_is_ignored(dut: Any) -> None:
+    """The beat counter only spans the buffer; a longer frame would never reach its last beat."""
+    await _setup(dut)
+    rng = random.Random(10)
+    frame = bytes(rng.getrandbits(8) for _ in range(WORDS * 8))
+    await _load(dut, frame)
+    for length in (WORDS * 8 + 1, 4000, 0xFFFF, 0):
+        dut.len.value = length
+        dut.count.value = 1
+        dut.gap.value = 0
+        await FallingEdge(dut.clk)
+        dut.start.value = 1
+        await FallingEdge(dut.clk)
+        dut.start.value = 0
+        for _ in range(4):
+            assert not int(dut.busy.value) and not int(dut.m_axis_tvalid.value), f"len {length}"
+            await FallingEdge(dut.clk)
+    frames, _ = await _send(dut, 100, 1, 0, rng)
+    assert frames == [frame[:100]], "a valid length still runs afterwards"
+
+
 def test_pkt_inject() -> None:
     run("pkt_inject", __file__, {"WORDS": WORDS})

@@ -5,7 +5,8 @@
 // len bytes of the buffer count times, with gap idle cycles after each frame. Within a frame
 // tvalid stays high (the MAC treats a gap as an aborted frame), and a beat is held while tready is
 // low. The buffer is LUTRAM read asynchronously, so beats follow each other without bubbles.
-// len (1 .. 8 x WORDS), count and gap must not change while busy.
+// len (1 .. 8 x WORDS), count and gap must not change while busy. A start with len outside that
+// range is ignored: the beat counter only spans the buffer, so a longer frame would never end.
 // Parameters : WORDS (buffer size in 8-byte words, power of 2)
 // Latency    : beat 0 valid in the cycle after start
 // Back-press.: m_axis_tready; start is ignored while busy
@@ -52,6 +53,7 @@ module pkt_inject #(
     wire [12:0] last_beat  = 13'((len - 16'd1) >> 3);
     wire [3:0]  last_bytes = 4'(((len - 16'd1) & 16'd7) + 16'd1);
     wire        at_last    = 13'(beat) == last_beat;
+    wire        len_ok     = len != '0 && 32'(len) <= 32'(8 * WORDS);
 
     assign m_axis_tdata = buffer[beat];
     assign m_axis_tkeep = at_last ? 8'((9'd1 << last_bytes) - 9'd1) : 8'hFF;
@@ -76,7 +78,7 @@ module pkt_inject #(
             if (idle == '0) m_axis_tvalid <= 1'b1;
             else idle <= idle - 16'd1;
         end
-        if (start && !busy && count != '0 && len != '0) begin
+        if (start && !busy && count != '0 && len_ok) begin
             busy          <= 1'b1;
             beat          <= '0;
             sent          <= '0;

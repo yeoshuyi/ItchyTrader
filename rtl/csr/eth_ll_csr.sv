@@ -56,7 +56,8 @@
 //                      run.
 //        ro    [8]     busy  The injector is sending.
 //   0x44 inject_frame
-//        rw    [15:0]  len = 0x3c  Frame length in bytes.
+//        rw    [15:0]  len = 0x3c  Frame length in bytes, 1 to 2048 (the buffer); a run with a
+//                      length outside that range does not start.
 //        rw    [31:16] count = 0x1  Frames per run.
 //   0x48 inject_gap: Idle cycles after each injected frame.
 //        rw    [15:0]  value = 0x0

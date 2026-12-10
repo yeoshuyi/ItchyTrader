@@ -34,8 +34,11 @@ def _line_words(stream: LaneStream, offset: int, lead_idles: int) -> list[int]:
     return words_of(bits_of((h, scramble(p)) for h, p in blocks), offset)
 
 
-async def _receive(dut: Any, words: list[int]) -> tuple[list[tuple[bytes, bool]], list[bool]]:
-    """Play raw words into the receiver; return (frame bytes, tuser) per frame and FCS verdicts."""
+async def _receive(
+    dut: Any, words: list[int], rx_reset: range = range(0)
+) -> tuple[list[tuple[bytes, bool]], list[bool]]:
+    """Play raw words into the receiver, holding rx_rst while the word index is in `rx_reset`;
+    return (frame bytes, tuser) per frame and FCS verdicts."""
     Clock(dut.rx_clk, RX_PS, unit="ps").start()
     Clock(dut.clk, CLK_PS, unit="ps").start()
     dut.rx_rst.value = 1
@@ -62,9 +65,10 @@ async def _receive(dut: Any, words: list[int]) -> tuple[list[tuple[bytes, bool]]
                     current = b""
 
     cocotb.start_soon(collect())
-    for word in words:
+    for i, word in enumerate(words):
         await RisingEdge(dut.rx_clk)
         dut.serdes_rx_data.value = word
+        dut.rx_rst.value = int(i in rx_reset)
     # The line data ends with idles, so everything has drained; past the end the input is frozen.
     assert int(dut.block_lock.value), "block lock lost or never reached"
     assert not int(dut.cdc_overflow.value)
@@ -86,6 +90,28 @@ async def reference_line_at_bit_offsets(dut: Any) -> None:
         assert [f for f, _ in frames] == [p.data for p in stream.frames], f"offset {offset}"
         assert not any(cut for _, cut in frames)
         assert verdicts == [not ok for ok in good]
+
+
+@cocotb.test()
+async def receive_reset_mid_frame_cuts_the_frame(dut: Any) -> None:
+    """A transceiver RX reset drops block lock without an invalid block crossing; the frame it
+    interrupts must end cut, not be joined to whatever crosses after relock."""
+    stream = LaneStream()
+    sent = [
+        with_fcs(bytes((i * k + k) & 0xFF for i in range(n))) for k, n in ((3, 2000), (5, 1500))
+    ]
+    for data in sent:
+        stream.add(data, 0, gap=12)
+    last = with_fcs(bytes(range(200)))
+    stream.add(last, 0, gap=8 * 600)  # long after relock, however many slips it takes
+    lead = 1200
+    first_word = (lead + stream.frames[0].start_char // 8) * 66 // 64
+    reset = range(first_word + 60, first_word + 64)  # 60 blocks into the first frame
+    frames, _ = await _receive(dut, _line_words(stream, 0, lead), reset)
+    assert frames[0][1] and sent[0].startswith(frames[0][0]), "the first frame ends cut"
+    assert frames[-1] == (last, False), "frames after relock come out"
+    for data, cut in frames[1:-1]:
+        assert not cut and data in sent, f"a {len(data)}-byte frame that was never sent"
 
 
 @cocotb.test()
@@ -151,5 +177,6 @@ def test_eth_rx_ll(sync_stages: int, monkeypatch: pytest.MonkeyPatch) -> None:
         "eth_rx_ll",
         __file__,
         {"SYNC_STAGES": sync_stages},
-        test_filter="reference_line_at_bit_offsets|bsp_tx_frames_arrive",
+        test_filter="reference_line_at_bit_offsets|receive_reset_mid_frame_cuts_the_frame"
+        "|bsp_tx_frames_arrive",
     )

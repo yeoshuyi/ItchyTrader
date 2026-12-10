@@ -13,6 +13,14 @@
 // sof pulses with every start block, bad_block with every invalid block (for error counters).
 // A frame may start in lane 0 or lane 4. For a lane-4 start, beat k needs the low half of block
 // k + 1, so it is sent one block later than for a lane-0 start; the early view has no such delay.
+// A lane-4 frame that ends in lanes 5..7 sends its last beat one cycle after its terminate block.
+// A lane-0 start in the very next block (a gap of 1..3 bytes, below the 802.3 minimum) would bring
+// the next frame's beats too close behind it for eth_rx_strip_fcs, so that start is dropped with
+// its frame and counted as a bad block, with no sof. After any other frame that ends normally, the
+// next frame's first beat comes at least 2 cycles after its last beat.
+// lock is block lock in this clock. A receive reset drops it without any invalid block crossing,
+// and the blocks after relock belong to another frame; so while lock is low, a frame still open
+// in a cycle with no input block is cut.
 // Parameters : none
 // Latency    : early_* 0 cycles; m_axis beat k 1 cycle after block k (lane 0) or k + 1 (lane 4)
 // Back-press.: none; in_valid may have arbitrary gaps and m_axis_tvalid follows them
@@ -23,6 +31,7 @@
 module eth_rx_deframe (
     input  wire         clk,
     input  wire         rst,
+    input  wire         lock,       // block lock, synchronised to clk
 
     input  wire         in_valid,
     input  wire  [1:0]  in_header,
@@ -63,11 +72,13 @@ module eth_rx_deframe (
     logic        tail_pending;  // second last beat of a lane-4 frame that ends in lanes 5..7
     logic [31:0] tail_data;
     logic [2:0]  tail_n;
+    logic        after_tail;    // the last block ended a lane-4 frame that has a tail beat
 
-    wire start = is_start0 || is_start4;
+    wire too_soon = is_start0 && after_tail;
+    wire start    = (is_start0 && !after_tail) || is_start4;
 
     assign sof         = in_valid && start;
-    assign bad_block   = in_valid && is_bad;
+    assign bad_block   = in_valid && (is_bad || too_soon);
     assign early_valid = in_valid && in_frame && (is_data || is_term);
     assign early_bytes = bytes;
     assign early_prev  = prev;
@@ -92,6 +103,7 @@ module eth_rx_deframe (
             tail_pending  <= 1'b0;
         end
         if (in_valid) begin
+            after_tail <= 1'b0;
             if (in_frame && is_data) begin
                 if (!shift) begin
                     m_axis_tvalid <= 1'b1;
@@ -124,6 +136,7 @@ module eth_rx_deframe (
                     m_axis_tkeep <= '1;
                     m_axis_tlast <= 1'b0;
                     tail_pending <= 1'b1;
+                    after_tail   <= 1'b1;
                     tail_data    <= bytes[63:32];
                     tail_n       <= term_n - 3'd4;
                 end
@@ -141,10 +154,18 @@ module eth_rx_deframe (
                 shift    <= is_start4;
                 blk      <= '0;
             end
+        end else if (!lock && in_frame) begin
+            // Lock lost with no invalid block: blocks stopped crossing in the middle of a frame.
+            m_axis_tvalid <= 1'b1;
+            m_axis_tkeep  <= '0;
+            m_axis_tlast  <= 1'b1;
+            m_axis_tuser  <= 1'b1;
+            in_frame      <= 1'b0;
         end
         if (rst) begin
             in_frame      <= 1'b0;
             tail_pending  <= 1'b0;
+            after_tail    <= 1'b0;
             m_axis_tvalid <= 1'b0;
             blk           <= '0;
         end

@@ -160,7 +160,17 @@ module nic_port
         .overflow(cls_overflow)
     );
 
-    assign demux_overflow = cls_overflow || ts_overflow;
+    // Sticky and registered: the flag crosses to the host through a synchroniser, which a one-cycle
+    // pulse could slip past and which must see no logic in front of it.
+    logic stamps_lost;
+    always_ff @(posedge clk) begin
+        if (ts_overflow) stamps_lost <= 1'b1;
+        demux_overflow <= cls_overflow || stamps_lost;
+        if (rst) begin
+            stamps_lost    <= 1'b0;
+            demux_overflow <= 1'b0;
+        end
+    end
     assign hot_rx_tdata   = cls_tdata;
     assign hot_rx_tkeep   = cls_tkeep;
     assign hot_rx_tvalid  = cls_tvalid[1];

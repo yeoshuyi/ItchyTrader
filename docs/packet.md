@@ -114,3 +114,25 @@ to fill from `proto/*.yaml`.
 - The tap model (`tb/lib/taps.py`) gives the exact cycle of each `valid` or `missed`.
 - The `byte_tap` test uses an ITCH-shaped table: four fields in three layouts, a selector past the
   table, lengths that cut fields off, and up to three messages per frame.
+
+## Checksums
+
+**`csum16`** sums the Internet checksum (RFC 1071) of a byte range of a frame as it streams. It is
+armed with the range's start (any byte alignment), its length and an initial value such as a
+pseudo-header sum. `arm` applies to the frame in progress, or to the next one if it comes between
+frames or with a frame's last beat. It must come before the beat holding the range's first byte.
+
+The words are summed on the frame's even-offset grid, and a range starting at an odd byte gets its
+result byte-swapped: a ones'-complement sum doesn't depend on byte order, so this equals the sum
+paired from the range's first byte. `done` comes the cycle after the beat holding the range's last
+byte, with the sum and the checksum field's value.
+
+**`csum_incr`** updates a checksum for changed words without summing again, by RFC 1624's equation
+3: HC′ = ~(~HC + Σ~m + Σm′). It is combinational, for N words. Unlike equation 2, it never turns a
+checksum into 0x0000 by mistake.
+
+**Tests.** Both are checked against a full recomputation in Python (`tb/lib/csum.py`):
+- `csum16`: 430 ranges at every alignment, armed in each of the three ways, with gaps. 30 of the
+  ranges are picked so that the fold carries, which random data rarely does.
+- `csum_incr`: 3,000 updates of 1 and 4 words, including unchanged words, all-ones and nearly-zero
+  data.

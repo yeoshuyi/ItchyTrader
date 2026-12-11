@@ -174,7 +174,7 @@ wheels = [
 ]
 
 [[package]]
-name = "itchytrader"
+name = "soupbinengine"
 version = "0.1.0"
 source = { virtual = "." }
 default-groups = ["dev", "sim"]

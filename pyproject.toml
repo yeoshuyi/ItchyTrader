@@ -1,5 +1,5 @@
 [project]
-name = "itchytrader"
+name = "soupbinengine"
 version = "0.1.0"
 description = "FPGA tick-to-trade engine for SGX Titan on the AS02MC04 SmartNIC"
 readme = "README.md"

@@ -2,8 +2,8 @@
 
     python -m sw.pktio.tap --serial <JTAG serial> [--bitstream top_nic.bit] [--ports 0 1]
 
-creates `itchy0` and `itchy1` (needs CAP_NET_ADMIN), then bridges until interrupted. Bring them up
-with `ip link set itchy0 up` and use them as any NIC: ping, arping, tcpdump. `--pcie` reaches the
+creates `sbe0` and `sbe1` (needs CAP_NET_ADMIN), then bridges until interrupted. Bring them up
+with `ip link set sbe0 up` and use them as any NIC: ping, arping, tcpdump. `--pcie` reaches the
 card over PCIe instead of JTAG (the card bound to vfio-pci, see docs/host.md); `--mock` bridges to
 the mock card, with its two ports joined by a cable.
 
@@ -136,7 +136,7 @@ def main(
     )
     parser.add_argument("--bdf", help="with --pcie: the card's PCI address (default: the first)")
     parser.add_argument("--ports", type=int, nargs="+", choices=(0, 1), default=[0, 1])
-    parser.add_argument("--name", default="itchy", help="interface name prefix (default: itchy)")
+    parser.add_argument("--name", default="sbe", help="interface name prefix (default: sbe)")
     args = parser.parse_args(argv)
     stop = stop or threading.Event()
     bus = _bus(args)

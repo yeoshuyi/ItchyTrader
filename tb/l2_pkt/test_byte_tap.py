@@ -105,23 +105,23 @@ async def fields_of_messages_at_run_time_offsets(dut: Any) -> None:
             await FallingEdge(dut.clk)
             cycle += 1
             if ref is not None:
-                want = sum(
+                armed = sum(
                     1 << f
                     for f in range(4)
                     if ref[2] < 3 and OFFS[ref[2]][f] >= 0 and OFFS[ref[2]][f] + WIDTHS[f] <= ref[1]
                 )
-                presents.append((int(dut.present.value), want))
+                presents.append((int(dut.present.value), armed))
         dut.blk_valid.value = dut.ref_valid.value = 0
     for _ in range(4):
         await FallingEdge(dut.clk)
     assert all(g == w for g, w in presents), presents[:5]
     got = sorted(pulses, key=lambda p: (p[2], p[0]))
     want = sorted(expected, key=lambda p: (p[2], p[0]))
-    first = next((i for i, (g, e) in enumerate(zip(got, want, strict=False)) if g != e), None)
-    assert first is None and len(got) == len(want), (
-        first,
-        got[first : first + 3] if first else len(got),
-        want[first : first + 3] if first else len(want),
+    bad = next((i for i, (g, e) in enumerate(zip(got, want, strict=False)) if g != e), None)
+    assert bad is None and len(got) == len(want), (
+        bad,
+        got[bad : bad + 3] if bad else len(got),
+        want[bad : bad + 3] if bad else len(want),
     )
     kinds = {k for _, k, _, _ in want}
     assert kinds == {"valid", "missed"} and len(want) > 300, (kinds, len(want))

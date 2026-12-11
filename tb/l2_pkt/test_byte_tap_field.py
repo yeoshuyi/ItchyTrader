@@ -87,11 +87,11 @@ async def fields_at_every_alignment(dut: Any) -> None:
             await FallingEdge(dut.clk)
             cycle += 1
     got = pulses  # watch counts rising edges: the edge closing stimulus cycle c is edge c + 1
-    first = next((i for i, (g, e) in enumerate(zip(got, expected, strict=False)) if g != e), None)
-    assert first is None and len(got) == len(expected), (
-        first,
-        got[first - 1 : first + 2] if first else len(got),
-        expected[first - 1 : first + 2] if first else len(expected),
+    bad = next((i for i, (g, e) in enumerate(zip(got, expected, strict=False)) if g != e), None)
+    assert bad is None and len(got) == len(expected), (
+        bad,
+        got[bad - 1 : bad + 2] if bad else len(got),
+        expected[bad - 1 : bad + 2] if bad else len(expected),
     )
     assert sum(k == "missed" for k, _, _ in expected) >= 10
     assert sum(k == "valid" for k, _, _ in expected) >= 150

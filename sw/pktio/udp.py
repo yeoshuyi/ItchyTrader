@@ -83,9 +83,11 @@ def parse(frame: bytes) -> Datagram:
     if ethertype != ETHERTYPE_IPV4:
         raise FrameError(f"ethertype {ethertype:#06x}, not IPv4")
     ip = frame[ETH_LEN : ETH_LEN + IPV4_LEN]
-    ver_ihl, _, ip_len, ip_id, _, ttl, proto, _, src, dst = struct.unpack("!BBHHHBBH4s4s", ip)
+    ver_ihl, _, ip_len, ip_id, frag, ttl, proto, _, src, dst = struct.unpack("!BBHHHBBH4s4s", ip)
     if ver_ihl != 0x45:
         raise FrameError(f"IPv4 version/IHL {ver_ihl:#04x} (options are not expected)")
+    if frag & 0x3FFF:  # more-fragments flag or an offset: only part of a datagram
+        raise FrameError("an IPv4 fragment (fragments are not reassembled)")
     if proto != IP_PROTO_UDP:
         raise FrameError(f"IP protocol {proto}, not UDP")
     if _checksum(ip) != 0:

@@ -163,3 +163,29 @@ and loads each, near the wrap and with bad characters. Each must give the model'
 delta and flags, with `ready` exactly three cycles later. The sum and delta are also checked by
 what they are for: a template's sum plus `sum`, and an old checksum moved by `delta`, must both
 equal the frame's checksum recomputed.
+
+## Field stamper
+
+`field_stamp` overwrites up to four fields of a frame as it passes, and fixes the checksums that
+cover them: SEQ, ACK, IP ID and the Order Token under the IPv4 and TCP checksums.
+
+**How.** The values come with the frame and are taken with its first beat:
+- `new_value`, what to write;
+- `old_value`, what the frame holds there (zeros for a template built with a partial checksum);
+- `stamp_en`, which fields to stamp.
+
+From them, each checksum's change, Σnew + Σ~old (RFC 1624), is worked out by the cycle after the
+first beat. A checksum is then fixed as it passes, so it may come before the fields it covers, as the
+TCP checksum (byte 50) comes before an OUCH token (byte 58). A field that only partly covers a 16-bit
+word, at an odd distance from the checksum's start or of odd width, takes that word out with its full
+16-bit complement.
+
+The stream passes through with `tready` honoured and no added cycle; only stamped bytes and their
+checksums change. The layout is set by packed parameters: field offsets (from byte 8) and widths
+(1–16 bytes), and checksum offsets (even, from byte 16), range starts and the fields each covers.
+
+**Tests.**
+- **TCP order frames built by scapy:** old values, or zeros under a partial checksum. Random fields
+  are stamped under random back-pressure. Every frame out must equal scapy's own rebuild, checksums
+  included.
+- **A layout with fields at odd distances and odd widths,** checked against the Python checksum.

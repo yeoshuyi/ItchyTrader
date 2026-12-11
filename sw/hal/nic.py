@@ -47,6 +47,15 @@ def window(port: int, ring: Ring) -> int:
     return (ring + 4 * port) * WINDOW_BYTES
 
 
+def ring_bytes(ring: Ring) -> int:
+    """Bytes of a ring in its window; the rest of the window answers SLVERR."""
+    return SLOTS * (HEADER_BYTES if ring in (Ring.RX_HEADER, Ring.TX_HEADER) else SLOT_BYTES)
+
+
+# Address ranges without holes, where a bus may move runs by DMA (whole 32-byte beats).
+DMA_REGIONS = tuple((window(p, r), ring_bytes(r)) for p in range(PORTS) for r in Ring)
+
+
 def ring_used(head: int, tail: int) -> int:
     """Frames between two ring indices."""
     return (head - tail) % INDEX_WRAP
@@ -285,22 +294,32 @@ class Nic:
     def rx_waiting(self, port: int) -> int:
         return ring_used(self.regs.read("rx_head", port), self._rx_tail[port])
 
+    def _rx_headers(self, port: int, tail: int, count: int) -> list[FrameHeader]:
+        """The headers of `count` frames from slot `tail`, read as at most two runs."""
+        lanes = HEADER_BYTES // WORD_BYTES
+        words: list[int] = []
+        first = tail % SLOTS
+        for start, n in (
+            (first, min(count, SLOTS - first)),
+            (0, count - min(count, SLOTS - first)),
+        ):
+            if n:
+                words += self.bus.read_words(
+                    window(port, Ring.RX_HEADER) + start * HEADER_BYTES, n * lanes
+                )
+        return [
+            FrameHeader.unpack(words_to_int(words[i : i + lanes]))
+            for i in range(0, len(words), lanes)
+        ]
+
     def receive(self, port: int, limit: int = SLOTS) -> list[RxFrame]:
         """Up to `limit` frames waiting in the port's receive ring, oldest first; their slots are
         handed back with one index write."""
         tail = self._rx_tail[port]
         count = min(limit, ring_used(self.regs.read("rx_head", port), tail))
         out = []
-        for _ in range(count):
-            slot = tail % SLOTS
-            header = FrameHeader.unpack(
-                words_to_int(
-                    self.bus.read_words(
-                        window(port, Ring.RX_HEADER) + slot * HEADER_BYTES,
-                        HEADER_BYTES // WORD_BYTES,
-                    )
-                )
-            )
+        for i, header in enumerate(self._rx_headers(port, tail, count)):
+            slot = (tail + i) % SLOTS
             if header.length > SLOT_BYTES or header.port != port:
                 raise NicError(f"port {port} slot {slot}: impossible header {header}")
             words = self.bus.read_words(
@@ -309,8 +328,7 @@ class Nic:
             out.append(
                 RxFrame(words_to_bytes(words, header.length), port, header.bad, header.ts_sof)
             )
-            tail = (tail + 1) % INDEX_WRAP
         if count:
-            self._rx_tail[port] = tail
-            self.regs.write("rx_tail", tail, port)
+            self._rx_tail[port] = (tail + count) % INDEX_WRAP
+            self.regs.write("rx_tail", self._rx_tail[port], port)
         return out

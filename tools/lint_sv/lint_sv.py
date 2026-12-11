@@ -1,13 +1,15 @@
 """Lint every RTL module with Verilator (`--lint-only -Wall`), each as its own top level.
 
 Packages are compiled ahead of every module; other modules are found through `-y` on the RTL
-directories. Any warning fails the run.
+directories. Any warning fails the run. A source check runs beside it for constructs Verilator
+accepts but Vivado synthesis rejects.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -34,9 +36,27 @@ def command(module: Path) -> list[str]:
     return cmd
 
 
+# A bit or part select on a function call's result, such as f(x)[3:0]: Vivado rejects it
+# ("select on function call violates IEEE 1800 syntax"); Verilator does not.
+_CALL_SELECT = re.compile(r"(?:\b[A-Za-z_]\w*|\$\w+)\s*\((?:[^;()]|\([^;()]*\))*\)\s*\[")
+_COMMENT = re.compile(r"//.*?$|/\*.*?\*/", re.S | re.M)
+
+
+def vivado_rules(text: str) -> list[str]:
+    """Constructs in `text` that Verilator accepts but Vivado rejects, one message per line."""
+    code = _COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
+    return [
+        f"line {code.count(chr(10), 0, m.start()) + 1}: select on a function call "
+        f"({m.group().strip()}); assign the result to a variable first"
+        for m in _CALL_SELECT.finditer(code)
+    ]
+
+
 def lint(module: Path) -> tuple[Path, int, str]:
     result = subprocess.run(command(module), capture_output=True, text=True, check=False)
-    return module, result.returncode, result.stdout + result.stderr
+    rules = vivado_rules(module.read_text())
+    output = result.stdout + result.stderr + "".join(f"{r}\n" for r in rules)
+    return module, result.returncode or int(bool(rules)), output
 
 
 def main(argv: list[str] | None = None) -> int:

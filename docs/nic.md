@@ -20,7 +20,26 @@ classifier and the transmit mux are already in place.
 |---|---|
 | `rtl/nic/nic_port.sv` | One cage's datapath, as above |
 | `rtl/nic/nic_core.sv` | Both cages, the registers (`csr/nic.yaml`) and the host's AXI-Lite address map |
-| `rtl/board/top_nic.sv` | Adds the transceivers and JTAG-to-AXI (PCIe later) |
+| `rtl/board/top_nic.sv` | Adds the transceivers, with JTAG-to-AXI as the host channel |
+| `rtl/board/top_nic_pcie.sv` | Adds the transceivers, with PCIe (XDMA) as the host channel |
+| `rtl/l3_infra/axi_to_axil.sv` | The XDMA's DMA bursts as 32-bit AXI-Lite lanes, in address order |
+| `rtl/l3_infra/axil_arbiter.sv` | The BAR and DMA masters taking turns on `nic_core`'s host port |
+
+## Host channels
+
+`nic_core` has one 32-bit AXI-Lite host port and does not depend on what drives it.
+- **JTAG (`top_nic`):** a JTAG-to-AXI master in the 100 MHz system clock. It gives a few hundred
+  KB/s, enough for bring-up, registers, ping and session control.
+- **PCIe (`top_nic_pcie`):** an XDMA endpoint (Gen3 x8, AXI4 memory-mapped), with the host clock its
+  250 MHz AXI clock. The host reaches the same address map two ways:
+  - **BAR 0** (2 MB, the XDMA's AXI-Lite master), for registers and small accesses;
+  - **DMA** (the XDMA's 256-bit AXI4 master), for ring data. `axi_to_axil` splits each beat into
+    32-bit lanes in address order, so a wide ring word still lands with its top lane.
+
+  `axil_arbiter` takes turns between them. A DMA read fetches whole 32-byte beats, and the register
+  block has unmapped holes, so DMA is for the ring windows; registers go over the BAR. Every lane
+  goes through AXI-Lite, which caps DMA at a few hundred MB/s. That is ample for the feed copy, and
+  a native wide port to the rings is the upgrade if it ever isn't.
 
 ## Host address map
 
@@ -103,10 +122,15 @@ traffic it matches is quiet, or one frame may be routed by a half-written entry.
 
 ```bash
 make nic-bit              # build/hw/nic_sync1_byp/top_nic.bit (SYNC_STAGES, GT_BYPASS as eth-ll-bit)
+make nic-pcie-bit         # build/hw/nic_pcie_sync1_byp/top_nic_pcie.bit, PCIe as the host channel
 ```
+
+Both use `constraints/nic_core.xdc` for `nic_core` and the transceivers, plus their own pins and
+clocks (`nic.xdc`, `nic_pcie.xdc`).
 
 The build runs the same sign-off checks as the bring-up design:
 - every bus-skew constraint must match its crossing;
 - the receive synchroniser's MTBF must meet the requirement.
 
-Board tests need the card in a PCIe slot and cables to the X520.
+Board tests need the card in a PCIe slot and cables to the X520. The PCIe image also needs the
+slot: on the riser the board has no PCIe reference clock.

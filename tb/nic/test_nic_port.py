@@ -9,8 +9,8 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
 
+from sw.hal.match import Entry, Fields, Key, pack_table, route
 from tb.lib.frames import FEED_GROUP, FEED_PORT, beats, feed_frame, mixed
-from tb.lib.line import Entry, Fields, Key, pack_table, route
 from tb.lib.serdes import serial_loopback
 from tb.runner import run
 

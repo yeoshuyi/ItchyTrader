@@ -8,8 +8,8 @@ from typing import Any
 import cocotb
 from cocotb.triggers import Timer
 
+from sw.hal.match import Fields, Key, Parsed, parse
 from tb.lib.frames import mixed
-from tb.lib.line import Fields, Key, Parsed, parse
 from tb.runner import run
 
 WIDTHS = {"dst_mac": 48, "ethertype": 16, "ip_proto": 8, "dst_ip": 32, "dst_port": 16}

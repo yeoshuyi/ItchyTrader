@@ -2,12 +2,14 @@
 
 `Block`, `Register` and `Field` describe a register map. `tools/csrgen` builds them from
 `csr/*.yaml` and writes each block out as SystemVerilog and as a Python module in
-`sw/hal/regmaps/`. `CsrBlock` reads and writes a block through any `CsrBus` (simulation, JTAG,
-PCIe).
+`sw/hal/regmaps/`. `CsrBlock` reads and writes a block through any `CsrBus`: `sim` (cocotb), `jtag`
+(the board, through a Vivado hardware session), `mock_nic` (a model of the card) and later PCIe.
 """
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -106,12 +108,42 @@ class Block:
         raise KeyError(f"block {self.name} has no register {name!r}")
 
 
+class BusError(RuntimeError):
+    """The bus answered an access with an error response, or the transport failed."""
+
+
 class CsrBus(Protocol):
-    """32-bit register access at byte addresses."""
+    """32-bit access at byte addresses, one word or a run of consecutive words.
+
+    A run is transferred in ascending address order, so a wide word written through 32-bit lanes
+    lands when its top lane arrives. A transport that can batch (a JTAG session, PCIe DMA) does the
+    run in one exchange.
+    """
 
     def read32(self, address: int) -> int: ...
 
     def write32(self, address: int, value: int) -> None: ...
+
+    def read_words(self, address: int, count: int) -> list[int]: ...
+
+    def write_words(self, address: int, words: Sequence[int]) -> None: ...
+
+
+class WordBus(ABC):
+    """A `CsrBus` that moves a run one word at a time; subclasses give single-word access."""
+
+    @abstractmethod
+    def read32(self, address: int) -> int: ...
+
+    @abstractmethod
+    def write32(self, address: int, value: int) -> None: ...
+
+    def read_words(self, address: int, count: int) -> list[int]:
+        return [self.read32(address + WORD_BYTES * i) for i in range(count)]
+
+    def write_words(self, address: int, words: Sequence[int]) -> None:
+        for i, word in enumerate(words):
+            self.write32(address + WORD_BYTES * i, word)
 
 
 class CsrBlock:

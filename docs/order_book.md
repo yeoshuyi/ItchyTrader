@@ -46,6 +46,36 @@ levels = book.book(order_book_id).depth("B", 5)
 order count. That is the usual cue for strategy logic to recompute its rules. Orders with no price
 (the `0x80000000` pattern) are kept but sit outside the levels.
 
+## Fed from the card
+
+The book reads the same frames the FPGA triggers on. One match table entry on the feed port
+(`sw.pktio.feed.feed_entry`) sends the market-data group to the hot path and, with its mirror bit,
+into the host receive ring as well:
+
+```python
+from sw.book.market import MarketBook
+from sw.hal.nic import Nic
+from sw.pktio.feed import FeedCopy, feed_entry
+from sw.pktio.port import FramePort
+
+nic = Nic(bus)  # any backend: PCIe on the board, the simulator, the mock card
+nic.set_match(0, 0, feed_entry("239.1.1.1", 31001))
+copy = FeedCopy(MarketBook(), "239.1.1.1", 31001)
+port = FramePort(nic, 0)
+while True:
+    for update in copy.poll(port):  # every waiting frame, applied; returns what changed
+        ...
+```
+
+`FeedCopy` keeps the feed's UDP datagrams and gives their payloads to `MarketBook`. It counts and
+leaves alone everything else on the port, frames that arrived with a bad FCS, and IPv4 fragments,
+which carry only part of a datagram and are not reassembled.
+
+`tb/top/test_top_nic_feed_copy.py` runs this against the RTL. A synthetic feed with a gap, a
+duplicate and a reordered pair, mixed with other traffic, goes through the cable into the card. The
+book built from the host ring must equal the book built straight from the pcap, both while it waits
+for the missing packet and after it gives up; the hot path must see exactly the feed.
+
 ## Sequencing and trust
 
 - **Duplicates**, and the already-seen part of an overlapping packet, are dropped.

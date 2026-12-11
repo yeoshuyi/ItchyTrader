@@ -3,8 +3,9 @@
     python -m sw.pktio.tap --serial <JTAG serial> [--bitstream top_nic.bit] [--ports 0 1]
 
 creates `itchy0` and `itchy1` (needs CAP_NET_ADMIN), then bridges until interrupted. Bring them up
-with `ip link set itchy0 up` and use them as any NIC: ping, arping, tcpdump. `--mock` bridges to the
-mock card instead, with its two ports joined by a cable.
+with `ip link set itchy0 up` and use them as any NIC: ping, arping, tcpdump. `--pcie` reaches the
+card over PCIe instead of JTAG (the card bound to vfio-pci, see docs/host.md); `--mock` bridges to
+the mock card, with its two ports joined by a cable.
 
 Frames with a bad FCS are not passed to the kernel; frames too big for a slot are not sent. Both
 are counted.
@@ -103,6 +104,11 @@ def serve(bridges: Sequence[TapBridge], stop: threading.Event, idle: float = 0.0
 
 
 def _bus(args: argparse.Namespace) -> CsrBus:
+    if args.pcie:
+        from sw.hal.nic import DMA_REGIONS
+        from sw.hal.xdma import XdmaBus
+
+        return XdmaBus.open(args.bdf, dma_regions=DMA_REGIONS)
     if args.mock:
         from sw.hal.mock_nic import MockNic
 
@@ -125,6 +131,10 @@ def main(
     parser.add_argument("--serial", help="JTAG cable serial (default: $JTAG_SERIAL)")
     parser.add_argument("--bitstream", type=Path, help="load this bitstream first (over JTAG)")
     parser.add_argument("--mock", action="store_true", help="bridge to the mock card")
+    parser.add_argument(
+        "--pcie", action="store_true", help="reach the card over PCIe (top_nic_pcie)"
+    )
+    parser.add_argument("--bdf", help="with --pcie: the card's PCI address (default: the first)")
     parser.add_argument("--ports", type=int, nargs="+", choices=(0, 1), default=[0, 1])
     parser.add_argument("--name", default="itchy", help="interface name prefix (default: itchy)")
     args = parser.parse_args(argv)

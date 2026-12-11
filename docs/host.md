@@ -8,8 +8,9 @@ given.
  sw/pktio   FramePort (raw frames per port) ─── TapBridge (a port as a Linux interface)
  sw/hal     Nic: link, counters, match table, frame rings          (docs/nic.md)
             CsrBlock: registers by name, from the generated maps   (docs/registers.md)
-            CsrBus ──┬── JtagBus    the board, through a Vivado hardware session
-                     ├── SimBus     the RTL, through cocotb's AXI-Lite master
+            CsrBus ──┬── JtagBus    the board over JTAG, through a Vivado hardware session
+                     ├── XdmaBus    the board over PCIe: BAR 0, and DMA for ring runs
+                     ├── SimBus     the RTL, through cocotb's AXI-Lite (and AXI4 DMA) masters
                      └── MockNic    a Python model of the card
 ```
 
@@ -23,9 +24,9 @@ is written. A transport that can batch does a whole run in one exchange.
 | Backend | Use | Notes |
 |---|---|---|
 | `JtagBus` (`sw/hal/jtag.py`) | The board, now | Runs a persistent Vivado Tcl session and drives the BSP's AXI helper. A run of words is one Tcl command. |
-| `SimBus` (`sw/hal/sim.py`) | The RTL in cocotb | Runs blocking host code in a thread started with `cocotb.task.bridge`. |
+| `XdmaBus` (`sw/hal/xdma.py`) | The board over PCIe (`top_nic_pcie`) | The BSP's kernel-bypass driver: BAR 0 for words, XDMA bursts for ring runs. |
+| `SimBus` (`sw/hal/sim.py`) | The RTL in cocotb | Runs blocking host code in a thread started with `cocotb.task.bridge`. Given an AXI4 master as well, it moves runs as DMA bursts, as `XdmaBus` does. |
 | `MockNic` (`sw/hal/mock_nic.py`) | Host code without the card or a simulator | The NIC's address map in Python, line side included. |
-| PCIe | Line-rate traffic, later | Same interface, through XDMA. |
 
 An error response, or a transport that fails, raises `BusError`.
 
@@ -114,6 +115,49 @@ What the bridge does with each frame:
 
 Over JTAG, expect a few hundred KB/s: enough for ping, ARP and TCP session setup, not for line-rate
 traffic. That needs the PCIe host channel.
+
+## Over PCIe
+
+`XdmaBus` drives `top_nic_pcie` through the BSP's kernel-bypass driver
+([`bsp/sw/as02dma`](https://github.com/yeoshuyi/AS02MC04-BSP/tree/main/sw/as02dma)). The card is
+bound to the kernel's generic `vfio-pci` driver, so there is no kernel module to build. The BSP's
+README covers binding the card and the IOMMU. Then:
+
+```bash
+make as02dma                          # the driver library, into build/as02dma
+python -m sw.pktio.tap --pcie         # the TAP bridge over PCIe
+```
+
+```python
+from sw.hal.nic import DMA_REGIONS, Nic
+from sw.hal.xdma import XdmaBus
+
+with XdmaBus.open(dma_regions=DMA_REGIONS) as bus:  # or XdmaBus.open("0000:01:00.0", ...)
+    nic = Nic(bus)
+```
+
+Single words go over BAR 0. A run of words goes by DMA when all three hold:
+- **It lies inside a ring window** (`DMA_REGIONS`). A DMA read fetches whole 32-byte beats, and the
+  register block has unmapped holes, so registers stay on the BAR.
+- **It lies below 512 KiB.** The BSP library reaches only that much card memory, the size of its
+  example's. On the NIC's map that covers port 0's rings, the feed port. Port 1's rings, the order
+  port's slow path, go over the BAR.
+- **It is at least 16 words long.** A DMA transfer costs a few microseconds to set up, a BAR read
+  about one.
+
+`Nic.receive` reads all waiting headers as one or two runs, so a burst of frames costs one
+transfer for the headers and one per frame for the data.
+
+PCIe has no error response for a BAR read: a read the card refuses comes back as 0xFFFFFFFF. `Nic`
+checks the card's identity when it starts. DMA errors raise `BusError`.
+
+`sw/hal/test_xdma.py` runs the backend against the BSP's mock card. `tb/nic/test_nic_pcie_path.py`
+runs the NIC driver against the RTL of the PCIe host path, with ring runs as DMA bursts.
+
+Still to check on the board, which needs the card in a slot:
+- that the XDMA reports a host-to-card transfer complete only after its writes have landed, which
+  `Nic.send` relies on before it writes the header and index over the BAR;
+- the throughput.
 
 ## The JTAG session
 

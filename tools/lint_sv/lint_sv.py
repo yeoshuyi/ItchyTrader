@@ -42,9 +42,9 @@ _CALL_SELECT = re.compile(r"(?:\b[A-Za-z_]\w*|\$\w+)\s*\((?:[^;()]|\([^;()]*\))*
 _COMMENT = re.compile(r"//.*?$|/\*.*?\*/", re.S | re.M)
 
 
-# A bitwise complement inside a width cast, such as 17'(~x): the cast widens x before ~ applies,
-# so the added upper bits come out as ones. Neither tool warns; it broke two checksums.
-_CAST_NOT = re.compile(r"(?:\b\d+|\b[A-Za-z_]\w*|\))\s*'\(\s*~")
+# A bitwise complement anywhere inside a width cast, such as 17'(~x) or N'(c ? ~x : y): the cast
+# widens x before ~ applies, so the added upper bits come out as ones. It broke two checksums.
+_CAST_NOT = re.compile(r"(?:\b\d+|\b[A-Za-z_]\w*|\))\s*'\((?:[^();]|\([^();]*\))*?~")
 
 
 def vivado_rules(text: str) -> list[str]:

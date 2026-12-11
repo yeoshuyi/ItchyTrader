@@ -6,8 +6,10 @@
 // cycle from its start (pausing only when the FIFO is full, which only an output stall causes) and
 // arrive a fixed time later, so once the first beat is out the FIFO never runs dry: tvalid stays
 // high from the first beat to the last, as the transmit mux requires. tkeep marks the bytes of the
-// last beat; m_hdr shows the header for the whole record. tail advances when the last beat is taken, which frees the slot. A record
-// of length 0, or longer than a slot, is skipped and counted (bad_records).
+// last beat; m_hdr shows the header for the whole record. tail advances when the last beat is
+// taken, which frees the slot. A record of length 0, or longer than a slot, is skipped and counted
+// (bad_records). frame_rst abandons a record in progress, which is then read again from its start,
+// and keeps tail and the count (a reset of the sink alone); rst clears everything.
 // Parameters : W (bits per word), SLOTS, SLOT_WORDS (powers of 2), HDR_W (at least 16)
 // Latency    : first beat 4 cycles after head moves past the record
 // Back-press.: m_axis_tready
@@ -26,6 +28,7 @@ module ring_reader #(
 ) (
     input  wire                 clk,
     input  wire                 rst,
+    input  wire                 frame_rst,
 
     input  wire  [IW:0]         head,
     output logic [IW:0]         tail,
@@ -70,12 +73,12 @@ module ring_reader #(
     assign ram_rd_addr = {tail[IW-1:0], fetched[OW-1:0]};
 
     fifo_sync #(.WIDTH(W + 1), .DEPTH(8)) fifo_i (
-        .clk(clk), .rst(rst || state == S_IDLE), .wr_en(rd_q),
+        .clk(clk), .rst(rst || frame_rst || state == S_IDLE), .wr_en(rd_q),
         .wr_data({last_q, ram_rd_data}), .full(), .overflow(), .rd_en(take),
         .rd_data(fifo_out), .empty(fifo_empty), .count(fifo_count)
     );
 
-    assign m_axis_tvalid = state == S_DATA && !fifo_empty;
+    assign m_axis_tvalid = state == S_DATA && !fifo_empty && !frame_rst;
     assign m_axis_tdata  = fifo_out[W-1:0];
     assign m_axis_tlast  = fifo_out[W];
     assign m_axis_tkeep  = m_axis_tlast ? B'((B + 1)'(1) << last_bytes) - 1'b1 : '1;
@@ -109,6 +112,11 @@ module ring_reader #(
                 end
             end
         endcase
+        if (frame_rst) begin
+            state    <= S_IDLE;
+            inflight <= '0;
+            rd_q     <= 1'b0;
+        end
         if (rst) begin
             state       <= S_IDLE;
             tail        <= '0;

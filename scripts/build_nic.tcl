@@ -22,7 +22,7 @@ foreach dir {l0_eth l1_line l1_host nic} {
 foreach m {gt_sfp_pair top_nic} {
     lappend sources [file join $root rtl board $m.sv]
 }
-foreach m {csr_axil cdc_hold_bus fifo_sync ram_dp ring_writer ring_reader ring_index_cdc \
+foreach m {csr_axil cdc_hold_bus fifo_sync ram_dp ring_writer ring_reader ring_index_cdc ring_reset_bridge \
            axil_ring_port ts_counter} {
     lappend sources [file join $root rtl l3_infra $m.sv]
 }

@@ -37,6 +37,8 @@
 //        ro    [17:16] tx_fault  SFP TX fault per port.
 //        w1c   [19:18] cdc_overflow  Receive clock crossing overflowed per port (must stay 0).
 //        w1c   [21:20] demux_overflow  Receive classifier buffer overflowed per port (must stay 0).
+//        ro    [24]    ring_reset  The host rings are being reset on both sides; their indices and
+//                      windows are not to be used until this reads 0.
 //   0x040 rx_head x2 (stride 0x20): Frames written into the port's receive ring.
 //        ro    [6:0]   value
 //   0x044 rx_tail x2 (stride 0x20): Frames the host has finished with in the receive ring; only
@@ -135,6 +137,7 @@ module nic_csr (
     input  wire  [1:0]       status_cdc_overflow_set,
     output logic [1:0]       status_demux_overflow,
     input  wire  [1:0]       status_demux_overflow_set,
+    input  wire              status_ring_reset,
 
     input  wire  [1:0][6:0]  rx_head,
 
@@ -1304,6 +1307,7 @@ module nic_csr (
                 reg_rdata[17:16] = status_tx_fault;
                 reg_rdata[19:18] = status_cdc_overflow;
                 reg_rdata[21:20] = status_demux_overflow;
+                reg_rdata[24] = status_ring_reset;
             end
             10'h040: begin
                 reg_rdata[6:0] = rx_head[0];

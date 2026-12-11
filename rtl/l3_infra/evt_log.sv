@@ -42,7 +42,8 @@ module evt_log #(
     logic [2:0]    lane;
 
     ring_writer #(.W(512), .SLOTS(SLOTS), .SLOT_WORDS(1)) writer_i (
-        .clk(clk), .rst(rst), .in_valid(log_valid), .in_data(log_record), .in_last(1'b1),
+        .clk(clk), .rst(rst), .frame_rst(1'b0), .in_valid(log_valid), .in_data(log_record),
+        .in_last(1'b1),
         .in_hdr(1'b0), .tail(tail), .head(head), .ram_we(we), .ram_addr(waddr), .ram_data(wdata),
         .hdr_we(), .hdr_addr(), .hdr_data(), .drops(drops), .oversize()
     );

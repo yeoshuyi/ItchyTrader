@@ -58,6 +58,21 @@ def test_a_bus_that_is_not_a_nic_is_refused() -> None:
         Nic(Zeros())
 
 
+def test_the_driver_waits_for_the_ring_reset_to_finish() -> None:
+    class Resetting(MockNic):
+        def __init__(self, polls: int) -> None:
+            super().__init__()
+            self.polls = polls
+
+        def _status(self) -> int:
+            self.polls -= 1
+            return super()._status() | (1 << 24 if self.polls >= 0 else 0)
+
+    Nic(Resetting(polls=5))
+    with pytest.raises(NicError, match="stay in reset"):
+        Nic(Resetting(polls=10_000))
+
+
 def test_near_end_loopback_returns_frames_intact_and_in_order() -> None:
     card = MockNic()
     nic = Nic(card)

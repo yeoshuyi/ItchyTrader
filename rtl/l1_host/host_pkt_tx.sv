@@ -5,7 +5,9 @@
 // poison), then advances host_head past it; host_tail shows the frames sent, whose slots are free
 // again. On the line side ring_reader streams each frame with no gap inside it, tuser (poison) on
 // the last beat, into a transmit mux input. A frame of length 0, or longer than a slot, is skipped
-// and counted.
+// and counted. Resets: rst and host_rst clear the ring on both sides and must come together
+// (ring_reset_bridge); frame_rst, a reset of the line side alone, abandons a frame in progress,
+// which is sent again from its start, and keeps the ring.
 // Parameters : SLOTS, SLOT_WORDS (powers of 2; 256 words = 2 KB)
 // Latency    : first beat about 10 clk cycles after host_head moves past the frame
 // Back-press.: m_axis_tready
@@ -36,6 +38,7 @@ module host_pkt_tx
 
     input  wire              clk,
     input  wire              rst,
+    input  wire              frame_rst,
     output logic [63:0]      m_axis_tdata,
     output logic [7:0]       m_axis_tkeep,
     output logic             m_axis_tvalid,
@@ -64,7 +67,7 @@ module host_pkt_tx
     );
 
     ring_reader #(.W(64), .SLOTS(SLOTS), .SLOT_WORDS(SLOT_WORDS), .HDR_W(128)) reader_i (
-        .clk(clk), .rst(rst), .head(head), .tail(tail),
+        .clk(clk), .rst(rst), .frame_rst(frame_rst), .head(head), .tail(tail),
         .ram_rd_en(rd_en), .ram_rd_addr(rd_addr), .ram_rd_data(rd_data),
         .hdr_rd_en(hdr_rd_en), .hdr_rd_addr(hdr_rd_addr), .hdr_rd_data(hdr_rd_data),
         .m_axis_tdata(m_axis_tdata), .m_axis_tkeep(m_axis_tkeep), .m_axis_tvalid(m_axis_tvalid),

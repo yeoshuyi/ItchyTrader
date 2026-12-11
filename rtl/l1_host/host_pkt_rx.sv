@@ -7,6 +7,8 @@
 // than a slot, is dropped and counted. The host side runs in host_clk: it reads data words
 // (word k of slot s at host_rd_addr = s * SLOT_WORDS + k) and headers, sees host_head (frames
 // written, wrapping at 2 x SLOTS) and the drop counts, and writes host_tail as it frees slots.
+// Resets: rst and host_rst clear the ring on both sides and must come together (ring_reset_bridge);
+// frame_rst, a reset of the line side alone, drops a frame in progress and keeps the ring.
 // Parameters : SLOTS, SLOT_WORDS (powers of 2; 256 words = 2 KB)
 // Latency    : a frame is readable once host_head moves past it, about 4 host_clk cycles after
 //              its last beat; host reads return 1 host_clk cycle after the enable
@@ -26,6 +28,7 @@ module host_pkt_rx
 ) (
     input  wire              clk,
     input  wire              rst,
+    input  wire              frame_rst,
     input  wire  [1:0]       port,
     input  wire  [63:0]      ts_sof,
     input  wire  [63:0]      s_axis_tdata,
@@ -65,7 +68,7 @@ module host_pkt_rx
             bytes    <= total;
             if (!in_frame) ts <= ts_sof;
         end
-        if (rst) in_frame <= 1'b0;
+        if (rst || frame_rst) in_frame <= 1'b0;
     end
 
     // ------------------------------------------------------------------ ring
@@ -78,7 +81,8 @@ module host_pkt_rx
     logic [31:0]   drops, oversize;
 
     ring_writer #(.W(64), .SLOTS(SLOTS), .SLOT_WORDS(SLOT_WORDS), .HDR_W(128)) writer_i (
-        .clk(clk), .rst(rst), .in_valid(s_axis_tvalid), .in_data(s_axis_tdata),
+        .clk(clk), .rst(rst), .frame_rst(frame_rst), .in_valid(s_axis_tvalid),
+        .in_data(s_axis_tdata),
         .in_last(s_axis_tlast), .in_hdr(hdr), .tail(tail), .head(head),
         .ram_we(we), .ram_addr(waddr), .ram_data(wdata),
         .hdr_we(hdr_we), .hdr_addr(hdr_waddr), .hdr_data(hdr_wdata),

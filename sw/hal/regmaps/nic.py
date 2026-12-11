@@ -151,6 +151,13 @@ BLOCK = Block(
                     access=Access.W1C,
                     description="Receive classifier buffer overflowed per port (must stay 0).",
                 ),
+                Field(
+                    name="ring_reset",
+                    lsb=24,
+                    width=1,
+                    access=Access.RO,
+                    description="The host rings are being reset on both sides; their indices and windows are not to be used until this reads 0.\n",
+                ),
             ),
             description="Link and datapath status.",
         ),

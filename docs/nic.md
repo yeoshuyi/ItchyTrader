@@ -71,6 +71,19 @@ with a length of 0, or more than 2 KB, is skipped and counted in `tx_bad[p]`.
 `sw/hal/nic.py` does exactly this over any bus ([host.md](host.md)). `tb/nic/test_nic_core.py` runs it
 against the RTL for a pcap round trip between the two cages.
 
+## Resets
+
+Each ring's indices live in two clock domains. The host owns `tx_head` and `rx_tail`; the line side
+owns the ring writer's head and the ring reader's tail. They reset only together, so neither side
+ever sees the other's index jump:
+- **A host reset** (power-on, or on PCIe a hot reset) resets the indices on both sides.
+  `ring_reset_bridge` runs a handshake into the line clock, and `status.ring_reset` reads 1 until
+  both sides are back to 0 and the crossings between them have settled. Frames queued but not yet
+  sent are dropped. `sw.hal.nic.Nic` waits for the bit before it touches the rings.
+- **A line reset alone** (the transceivers: `ctrl.gt_reset`, or the transmit PLL losing lock) keeps
+  every index. A frame being received is dropped. A frame being sent goes again from its start once
+  the line is back, so nothing queued is lost or sent twice. Frames already on the wire are lost.
+
 ## Match table
 
 Eight entries, four per port, each with:

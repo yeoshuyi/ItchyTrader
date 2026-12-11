@@ -26,6 +26,7 @@ WINDOW_BYTES = 0x20000
 ENTRIES_PER_PORT = 4
 HOST_SINK, HOT_SINK = 0, 1  # match table sink bits
 NEAR_END_PMA = 2  # ctrl.sfpN_loopback value
+RING_RESET_POLLS = 1000
 
 
 class NicError(RuntimeError):
@@ -174,8 +175,16 @@ class Nic:
         self.version = self.regs.read("version")
         if self.version >> 16 != BLOCK.register("version").reset >> 16:
             raise NicError(f"register map version {self.version:#010x} is not supported")
+        self._wait_for_rings()
         self._tx_head = [self.regs.read("tx_head", p) for p in range(PORTS)]
         self._rx_tail = [self.regs.read("rx_tail", p) for p in range(PORTS)]
+
+    def _wait_for_rings(self, polls: int = RING_RESET_POLLS) -> None:
+        """After a host reset the rings reset on both sides; that needs the line clock running."""
+        for _ in range(polls):
+            if not self.regs.read_field("status", "ring_reset"):
+                return
+        raise NicError("the rings stay in reset: is the transceivers' transmit clock running?")
 
     # Control and status
 

@@ -48,11 +48,11 @@ async def _start(dut: Any, preempt: bool) -> None:
         getattr(dut, name).value = 0
     dut.entries.value = pack_table(TABLE)
     dut.preempt_en.value = int(preempt)
-    dut.rst.value = dut.rx_rst.value = dut.host_rst.value = 1
+    dut.rst.value = dut.ring_rst.value = dut.rx_rst.value = dut.host_rst.value = 1
     cocotb.start_soon(serial_loopback(dut.clk, dut.serdes_tx_data, dut.serdes_rx_data, 29))
     cocotb.start_soon(_time(dut))
     await ClockCycles(dut.host_clk, 3)
-    dut.rst.value = dut.rx_rst.value = dut.host_rst.value = 0
+    dut.rst.value = dut.ring_rst.value = dut.rx_rst.value = dut.host_rst.value = 0
     for _ in range(3000):
         await RisingEdge(dut.clk)
         if int(dut.block_lock.value):

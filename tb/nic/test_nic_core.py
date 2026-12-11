@@ -10,13 +10,12 @@ the host as this RTL does.
 from __future__ import annotations
 
 import random
-from pathlib import Path
 from typing import Any
 
 import cocotb
 from cocotb.clock import Clock
 from cocotb.task import bridge, resume
-from cocotb.triggers import ClockCycles, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, RisingEdge
 from cocotbext.axi import AxiLiteBus, AxiLiteMaster
 
 from sw.hal.csr import BusError, CsrBlock, CsrBus
@@ -24,25 +23,14 @@ from sw.hal.mock_nic import MockNic
 from sw.hal.nic import HEADER_BYTES, SLOTS, Nic, Ring, RxFrame, window
 from sw.hal.regmaps.nic import BLOCK
 from sw.hal.sim import SimBus
-from sw.pktio import pcap
-from tb.lib.frames import mixed
+from tb.lib.nic_bench import both_rx_clocks, feed_and_mixed_frames
 from tb.lib.serdes import cable
 from tb.runner import run
-from tools.synth_titan_feed.feed import Config, build, records
-
-
-async def _both_rx_clocks(dut: Any) -> None:
-    """Both recovered clocks ([1:0]), at the line rate; Clock would toggle only bit 0."""
-    while True:
-        dut.rx_clk.value = 0b11
-        await Timer(3103, unit="ps")
-        dut.rx_clk.value = 0b00
-        await Timer(3103, unit="ps")
 
 
 async def _start(dut: Any) -> SimBus:
     Clock(dut.clk, 6206, unit="ps").start()
-    cocotb.start_soon(_both_rx_clocks(dut))
+    cocotb.start_soon(both_rx_clocks(dut))
     Clock(dut.host_clk, 10, unit="ns").start()
     for name in (
         "hot_tx_tvalid",
@@ -116,18 +104,7 @@ async def registers_answer_as_the_mock_card_does(dut: Any) -> None:
 @cocotb.test()
 async def pcap_round_trip_on_both_cages(dut: Any) -> None:
     bus = await _start(dut)
-    rng = random.Random(17)
-    config = Config(seed=17, events=400)  # about 20 MoldUDP64 packets
-    path = Path(f"build/sim/nic_core_feed_{rng.randrange(1 << 30)}.pcap")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pcap.write(path, records(build(config), config))
-    feed = [r.frame for r in pcap.read(path)]
-    path.unlink()
-    other: list[bytes] = []
-    while len(other) < 20:  # frames of every kind, but none below the Ethernet minimum
-        frame = mixed(rng)
-        if len(frame) >= 60:
-            other.append(frame)
+    feed, other = feed_and_mixed_frames(random.Random(17))
     to_send = {0: feed, 1: other}
 
     async def _wait(cycles: int) -> None:
@@ -163,6 +140,91 @@ async def pcap_round_trip_on_both_cages(dut: Any) -> None:
         stamps = [f.ts_sof for f in frames]
         assert stamps == sorted(stamps), "start times rise"
     assert len(to_send[0]) > 10 and len(to_send[1]) > 10
+
+
+def _is_subsequence(got: list[bytes], sent: list[bytes]) -> bool:
+    it = iter(sent)
+    return all(any(g == s for s in it) for g in got)
+
+
+@cocotb.test()
+async def a_host_reset_mid_traffic_leaves_nothing_queued(dut: Any) -> None:
+    """A host reset alone (on PCIe, a hot reset) resets the rings on both sides together."""
+    bus = await _start(dut)
+    frames = [bytes([i]) * 200 for i in range(40)]
+
+    async def _wait(cycles: int) -> None:
+        await ClockCycles(dut.host_clk, cycles)
+
+    wait = resume(_wait)
+
+    @bridge
+    def queue() -> int:
+        return Nic(bus).send(0, frames)
+
+    assert await queue() == len(frames)
+    await ClockCycles(dut.clk, 300)  # some frames are out, the rest still queued
+    dut.host_rst.value = 1
+    await ClockCycles(dut.host_clk, 3)
+    dut.host_rst.value = 0
+
+    @bridge
+    def after() -> tuple[list[int], list[RxFrame]]:
+        nic = Nic(bus)  # waits for the rings' reset
+        wait(3000)
+        indices = [nic.regs.read(r, 0) for r in ("tx_head", "tx_tail")]
+        return [*indices, nic.counters(0).tx_bad], nic.receive(1)
+
+    (head, tail, skipped), got = await after()
+    assert (head, tail) == (0, 0), "nothing sent that was not queued after the reset"
+    assert skipped == 0, "no empty slots walked through"
+    assert len(got) <= 3, "only frames already on the wire arrive; the queued ones are dropped"
+    assert all(f.bad or f.data in frames for f in got)
+
+
+@cocotb.test()
+async def a_line_reset_mid_traffic_keeps_the_rings(dut: Any) -> None:
+    """A reset of the line side alone (the transceivers) keeps every index on both sides."""
+    bus = await _start(dut)
+    frames = [bytes([i]) * 300 for i in range(40)]
+    nic: list[Nic] = []
+
+    async def _wait(cycles: int) -> None:
+        await ClockCycles(dut.host_clk, cycles)
+
+    wait = resume(_wait)
+
+    @bridge
+    def queue() -> int:
+        nic.append(Nic(bus))
+        return nic[0].send(0, frames)
+
+    assert await queue() == len(frames)
+
+    @bridge
+    def drain(rounds: int) -> list[RxFrame]:
+        got: list[RxFrame] = []
+        for _ in range(rounds):
+            wait(500)
+            got += nic[0].receive(1)
+        return got
+
+    got = await drain(1)  # the host has taken the first frames when the line resets
+    assert got, "frames arrived before the reset"
+    dut.rst.value = 1
+    await ClockCycles(dut.clk, 5)
+    dut.rst.value = 0
+    got += await drain(60)
+
+    @bridge
+    def tx_tail() -> int:
+        return nic[0].regs.read("tx_tail", 0)
+
+    tail = await tx_tail()
+    good = [f.data for f in got if not f.bad]
+    assert tail == len(frames), "every queued frame went out once the line was back"
+    assert _is_subsequence(good, frames) and len(set(good)) == len(good), "none sent twice"
+    assert len(good) >= len(frames) - 3, "at most the frames on the wire at the reset are lost"
 
 
 def test_nic_core() -> None:

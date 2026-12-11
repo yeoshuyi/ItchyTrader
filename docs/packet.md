@@ -136,3 +136,30 @@ checksum into 0x0000 by mistake.
   ranges are picked so that the fold carries, which random data rarely does.
 - `csum_incr`: 3,000 updates of 1 and 4 words, including unchanged words, all-ones and nearly-zero
   data.
+
+## ASCII counter
+
+The OUCH Order Token is 14 ASCII characters that must never repeat within a trading day, so the
+per-order counter is kept as ASCII digits (`ascii_counter`), decimal or upper-case hex. The host
+loads a starting value, such as a session prefix and a count, and every committed order steps it.
+
+With the digits come their contribution to the TCP checksum:
+- `sum` is the ones'-complement sum of the digits on the checksum grid. A template's partial
+  checksum leaves the token out, and the FPGA adds `sum` to it (R11). `ODD` says whether the token's
+  first byte is at an odd grid position.
+- `delta` is the change from the previous value, for a frame that already carries the old token:
+  the checksum becomes ~(~HC + delta).
+
+A step past the highest value wraps to zero and sets `wrapped`, since a token would then repeat. A
+load with a character that isn't a digit sets `load_bad` and the digits to zero.
+
+**Timing.** The step's carry chain, the digit sum and the delta don't fit one 161 MHz cycle at 14
+digits. So the next value is precomputed after each change: `ascii` changes the cycle after `inc`
+or `load`, and `sum`, `delta` and `ready` follow two cycles later. A token steps once per order, so
+`inc` at most every third cycle costs nothing.
+
+**Tests.** 14 decimal digits, 6 hex, 1 decimal and 3 hex, at both grid parities. 1,500 random steps
+and loads each, near the wrap and with bad characters. Each must give the model's digits, sum,
+delta and flags, with `ready` exactly three cycles later. The sum and delta are also checked by
+what they are for: a template's sum plus `sum`, and an old checksum moved by `delta`, must both
+equal the frame's checksum recomputed.

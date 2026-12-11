@@ -9,6 +9,9 @@
 // receive stream, marked by the MAC's sof), and the stamp travels with the frame through the FCS
 // strip (a small queue: the strip keeps frames one to one and in order) and the classifier to the
 // host ring's header. The match table and preempt_en are settings in clk (cross them in first).
+// Resets: rst resets the line side (the MAC and the frame state); the host rings' indices reset
+// only with ring_rst and host_rst, which come together from ring_reset_bridge, so a reset of the
+// line side alone keeps the rings.
 // Parameters : PORT (port number in the ring headers), ENTRIES (match table), SLOTS and SLOT_WORDS
 //              (each host ring), SYNC_STAGES (receive clock crossing)
 // Latency    : not on the hot path except hot_tx (one register stage, see line_mux)
@@ -32,6 +35,7 @@ module nic_port
     // ------------------------------------------------------------------ line side (clk)
     input  wire                        clk,
     input  wire                        rst,
+    input  wire                        ring_rst,
     input  wire                        rx_clk,
     input  wire                        rx_rst,
     input  wire  [63:0]                serdes_rx_data,
@@ -179,7 +183,7 @@ module nic_port
     assign hot_rx_ts      = cls_ts;
 
     host_pkt_rx #(.SLOTS(SLOTS), .SLOT_WORDS(SLOT_WORDS)) host_rx_i (
-        .clk(clk), .rst(rst), .port(PORT), .ts_sof(cls_ts),
+        .clk(clk), .rst(ring_rst), .frame_rst(rst), .port(PORT), .ts_sof(cls_ts),
         .s_axis_tdata(cls_tdata), .s_axis_tkeep(cls_tkeep), .s_axis_tvalid(cls_tvalid[0]),
         .s_axis_tlast(cls_tlast), .s_axis_tuser(cls_tuser),
         .host_clk(host_clk), .host_rst(host_rst),
@@ -200,7 +204,7 @@ module nic_port
         .host_hdr_wr_en(tx_hdr_wr_en), .host_hdr_wr_addr(tx_hdr_wr_addr),
         .host_hdr_wr_data(tx_hdr_wr_data), .host_head(tx_head), .host_tail(tx_tail),
         .host_bad_frames(tx_bad_frames),
-        .clk(clk), .rst(rst),
+        .clk(clk), .rst(ring_rst), .frame_rst(rst),
         .m_axis_tdata(host_tx_tdata), .m_axis_tkeep(host_tx_tkeep),
         .m_axis_tvalid(host_tx_tvalid), .m_axis_tready(host_tx_tready),
         .m_axis_tlast(host_tx_tlast), .m_axis_tuser(host_tx_tuser)

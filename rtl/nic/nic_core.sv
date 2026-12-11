@@ -127,6 +127,14 @@ module nic_core
     logic [1:0]       cdc_overflow_clk, demux_overflow_clk, cdc_overflow_host, demux_overflow_host;
     logic [1:0]       block_lock_host;
 
+    // The host rings' indices reset on both sides together: a host reset also resets the line
+    // side's, and a line reset alone (the transceivers) keeps them (see nic_port).
+    logic host_ring_rst, line_ring_rst;
+    ring_reset_bridge ring_rst_i (
+        .host_clk(host_clk), .host_rst(host_rst), .host_ring_rst(host_ring_rst),
+        .line_clk(clk), .line_ring_rst(line_ring_rst)
+    );
+
     nic_csr regs_i (
         .clk(host_clk), .rst(host_rst),
         .s_axil_awaddr(w_awaddr[0 +: 10]), .s_axil_awvalid(w_awvalid[0]),
@@ -145,6 +153,7 @@ module nic_core
         .status_mod_abs(mod_abs), .status_los(los), .status_tx_fault(tx_fault),
         .status_cdc_overflow(), .status_cdc_overflow_set(cdc_overflow_host),
         .status_demux_overflow(), .status_demux_overflow_set(demux_overflow_host),
+        .status_ring_reset(host_ring_rst),
         .rx_head(rx_head), .rx_tail(rx_tail), .rx_drops(rx_drops), .rx_oversize(rx_oversize),
         .tx_head(tx_head), .tx_tail(tx_tail), .tx_bad(tx_bad), .preemptions(preemptions),
         .match_ctrl_enable(m_enable), .match_ctrl_mirror(m_mirror), .match_ctrl_sinks(m_sinks),
@@ -196,7 +205,7 @@ module nic_core
             .PORT(2'(p)), .ENTRIES(ENTRIES), .SLOTS(SLOTS), .SLOT_WORDS(SLOT_WORDS),
             .SYNC_STAGES(SYNC_STAGES)
         ) port_i (
-            .clk(clk), .rst(rst), .rx_clk(rx_clk[p]), .rx_rst(rx_rst[p]),
+            .clk(clk), .rst(rst), .ring_rst(line_ring_rst), .rx_clk(rx_clk[p]), .rx_rst(rx_rst[p]),
             .serdes_rx_data(serdes_rx_data[p]), .serdes_tx_data(serdes_tx_data[p]), .now(now),
             .entries(table_clk[4*p +: 4]), .preempt_en(preempt_clk),
             .hot_rx_tdata(hot_rx_tdata[p]), .hot_rx_tkeep(hot_rx_tkeep[p]),
@@ -208,7 +217,7 @@ module nic_core
             .hot_tx_tstart(hot_tx_tstart[p]), .hot_tx_started(hot_tx_started[p]),
             .block_lock(block_lock[p]), .cdc_overflow(cdc_overflow_clk[p]),
             .demux_overflow(demux_overflow_clk[p]), .preemptions(preemptions[p]),
-            .host_clk(host_clk), .host_rst(host_rst),
+            .host_clk(host_clk), .host_rst(host_ring_rst),
             .rx_rd_en(rx_rd_en), .rx_rd_addr(rx_rd_addr), .rx_rd_data(rx_rd_data),
             .rx_hdr_rd_en(rx_hdr_rd_en), .rx_hdr_rd_addr(rx_hdr_rd_addr),
             .rx_hdr_rd_data(rx_hdr_rd_data), .rx_head(rx_head[p]), .rx_tail(rx_tail[p]),

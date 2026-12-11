@@ -65,6 +65,12 @@ registers:
         bits: [21, 20]
         access: w1c
         description: Receive classifier buffer overflowed per port (must stay 0).
+      - name: ring_reset
+        bits: 24
+        access: ro
+        description: >
+          The host rings are being reset on both sides; their indices and windows are not to be
+          used until this reads 0.
   - name: rx_head
     offset: 0x040
     count: 2

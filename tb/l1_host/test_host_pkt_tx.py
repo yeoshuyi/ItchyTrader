@@ -20,6 +20,7 @@ async def host_frames_go_out_gapless(dut: Any) -> None:
     Clock(dut.clk, 6, unit="ns").start()
     Clock(dut.host_clk, 10, unit="ns").start()
     dut.rst.value = dut.host_rst.value = 1
+    dut.frame_rst.value = 0
     dut.host_wr_en.value = dut.host_hdr_wr_en.value = 0
     dut.host_head.value = 0
     dut.m_axis_tready.value = 1

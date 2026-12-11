@@ -30,6 +30,7 @@ async def frames_and_headers_reach_the_host(dut: Any) -> None:
     Clock(dut.clk, 6, unit="ns").start()
     Clock(dut.host_clk, 10, unit="ns").start()
     dut.rst.value = dut.host_rst.value = 1
+    dut.frame_rst.value = 0
     dut.s_axis_tvalid.value = 0
     dut.host_rd_en.value = dut.host_hdr_rd_en.value = 0
     dut.host_tail.value = 0

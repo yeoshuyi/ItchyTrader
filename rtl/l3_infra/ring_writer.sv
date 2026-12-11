@@ -6,7 +6,8 @@
 // is complete, so a reader that follows head never sees part of one; tail counts the records the
 // reader has finished with. Both wrap at 2 x SLOTS, so full (SLOTS ahead) and empty differ.
 // Never back-pressures: a record that starts while every slot is full is dropped whole (drops),
-// and so is one longer than a slot (oversize).
+// and so is one longer than a slot (oversize). frame_rst drops a record in progress and keeps head and the
+// counters (a reset of the source alone); rst clears everything.
 // Parameters : W (bits per word), SLOTS (power of 2), SLOT_WORDS (power of 2), HDR_W (0: none)
 // Latency    : a record's words reach the RAM in the cycle they arrive; head advances with its last
 // Back-press.: none
@@ -26,6 +27,7 @@ module ring_writer #(
 ) (
     input  wire                        clk,
     input  wire                        rst,
+    input  wire                        frame_rst,
 
     input  wire                        in_valid,
     input  wire  [W-1:0]               in_data,
@@ -68,13 +70,17 @@ module ring_writer #(
     assign hdr_data = in_hdr;
 
     always_ff @(posedge clk) begin
-        if (in_valid) begin
+        if (in_valid && !frame_rst) begin
             in_rec <= !in_last;
             keep   <= keep_now;
             word   <= index + 1'b1;
             if (first && full) drops <= drops + 32'd1;
             if (!first && keep && !keep_now) oversize <= oversize + 32'd1;
             if (in_last && keep_now) head <= head + 1'b1;
+        end
+        if (frame_rst) begin
+            in_rec <= 1'b0;
+            keep   <= 1'b0;
         end
         if (rst) begin
             in_rec   <= 1'b0;

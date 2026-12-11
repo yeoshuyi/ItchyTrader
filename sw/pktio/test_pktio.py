@@ -88,3 +88,18 @@ def test_pcap_rejects_other_files(tmp_path: Path) -> None:
     path.write_bytes(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 101))
     with pytest.raises(ValueError, match="link type"):
         list(pcap.read(path))
+
+
+@pytest.mark.parametrize("flags_offset", [0x2000, 0x0003, 0x2003])
+def test_fragments_are_refused(flags_offset: int) -> None:
+    """A fragment holds only part of a datagram; a later one has no UDP header at all."""
+    frame = bytearray(udp.build(DATAGRAM))
+    frame[20:22] = flags_offset.to_bytes(2, "big")
+    frame[24:26] = b"\0\0"
+    frame[24:26] = udp._checksum(bytes(frame[14:34])).to_bytes(2, "big")
+    with pytest.raises(udp.FrameError, match="fragment"):
+        udp.parse(bytes(frame))
+    frame[20:22] = (0x4000).to_bytes(2, "big")  # don't-fragment alone is a whole datagram
+    frame[24:26] = b"\0\0"
+    frame[24:26] = udp._checksum(bytes(frame[14:34])).to_bytes(2, "big")
+    assert udp.parse(bytes(frame)).payload == DATAGRAM.payload

@@ -13,52 +13,20 @@ import random
 from typing import Any
 
 import cocotb
-from cocotb.clock import Clock
 from cocotb.task import bridge, resume
-from cocotb.triggers import ClockCycles, RisingEdge
-from cocotbext.axi import AxiLiteBus, AxiLiteMaster
+from cocotb.triggers import ClockCycles
 
 from sw.hal.csr import BusError, CsrBlock, CsrBus
 from sw.hal.mock_nic import MockNic
 from sw.hal.nic import HEADER_BYTES, SLOTS, Nic, Ring, RxFrame, window
 from sw.hal.regmaps.nic import BLOCK
 from sw.hal.sim import SimBus
-from tb.lib.nic_bench import both_rx_clocks, feed_and_mixed_frames
-from tb.lib.serdes import cable
+from tb.lib.nic_bench import feed_and_mixed_frames, start_nic_core
 from tb.runner import run
 
 
 async def _start(dut: Any) -> SimBus:
-    Clock(dut.clk, 6206, unit="ps").start()
-    cocotb.start_soon(both_rx_clocks(dut))
-    Clock(dut.host_clk, 10, unit="ns").start()
-    for name in (
-        "hot_tx_tvalid",
-        "hot_tx_tstart",
-        "hot_tx_tlast",
-        "hot_tx_tuser",
-        "serdes_rx_data",
-        "qpll0_lock",
-        "tx_done",
-        "rx_done",
-        "power_good",
-        "mod_abs",
-        "los",
-        "tx_fault",
-    ):
-        getattr(dut, name).value = 0
-    dut.rst.value = dut.host_rst.value = 1
-    dut.rx_rst.value = 0b11
-    master = AxiLiteMaster(AxiLiteBus.from_prefix(dut, "s_axil"), dut.host_clk, dut.host_rst)
-    cocotb.start_soon(cable(dut.clk, dut.serdes_tx_data, dut.serdes_rx_data, (13, 41)))
-    await ClockCycles(dut.host_clk, 4)
-    dut.rst.value = dut.host_rst.value = 0
-    dut.rx_rst.value = 0
-    for _ in range(4000):
-        await RisingEdge(dut.clk)
-        if int(dut.block_lock.value) == 0b11:
-            return SimBus(master)
-    raise AssertionError("no block lock")
+    return await start_nic_core(dut)
 
 
 # Addresses that must answer with an error: an unmapped register, past a header ring, past the map.

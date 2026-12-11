@@ -73,6 +73,7 @@ Dashed stages are still to be built.
 | Host order book (market by order, every level, sequencing, snapshots), built from the copy of the feed the card forwards | 🚧 | unit tests against a reference on the synthetic feed; live feed needs the card on PCIe |
 | Strategy rules: host logic arms the FPGA with instruments, limits and credits | 📋 | |
 | Two-port NIC: receive classifier, transmit mux with hot-path pre-emption, host frame rings over AXI-Lite | 🚧 | simulation (pcap round trip on both cages); builds in Vivado; board test needs the card in a slot |
+| PCIe host channel: XDMA Gen3 x8, BAR for registers, DMA bursts for the rings | 🚧 | simulation (pcap round trip with ring runs over DMA); builds in Vivado; needs the card in a slot |
 | L2–L4 header parsers for the hot path | 📋 | |
 | TCP flow hand-off between the host and the card | 📋 | |
 | Feed handler: MoldUDP64 sequencing, ITCH field taps, Order Book ID CAM | 📋 | |
@@ -140,7 +141,8 @@ untracked `local.mk` (`JTAG_SERIAL := <serial>`; `make hw-scan` lists the cables
 make eth-ll-bit              # bring-up bitstream, low-latency MAC/PCS on both cages (~10 min)
 make hw-eth-ll               # load it and run the link test in transceiver loopback (~1 min)
 make hw-eth-ll-latency       # measure the loop latency through the transceivers (~2 min)
-make nic-bit                 # the two-port NIC
+make nic-bit                 # the two-port NIC, host over JTAG
+make nic-pcie-bit            # the same with PCIe as the host channel
 make nic-tap                 # load it and bridge its ports to Linux interfaces (docs/host.md)
 ```
 
@@ -190,7 +192,7 @@ Every module `rtl/**/<name>.sv` has a `tb/**/test_<name>.py`; `make lint` fails 
 |----------|----------|
 | [mac.md](docs/mac.md) | The BSP MAC/PCS baseline stage by stage, and the loop latency measured on the board |
 | [latency_budget.md](docs/latency_budget.md) | Tick-to-trade budget, where the cycles go, the speculation deadline, one-flop synchroniser MTBF |
-| [nic.md](docs/nic.md) | The two-port NIC: datapath, host address map, frame rings, match table |
+| [nic.md](docs/nic.md) | The two-port NIC: datapath, host channels (JTAG, PCIe), address map, frame rings, resets, match table |
 | [host.md](docs/host.md) | Host software: the bus backends, the NIC driver, the mock card, the TAP bridge |
 | [registers.md](docs/registers.md) | Register map format, the generator and access from Python |
 | [protocols.md](docs/protocols.md) | Protocol layouts, generated offsets and field tables, codecs, the synthetic feed |

@@ -35,3 +35,9 @@ def test_selects_on_function_calls_are_caught() -> None:
     )
     found = vivado_rules(text)
     assert [r.split(":")[0] for r in found] == ["line 1", "line 3", "line 3", "line 7"]
+
+
+def test_complements_inside_width_casts_are_caught() -> None:
+    """17'(~x) widens x before ~, so its new upper bits are ones."""
+    text = "a = 17'(~sum) + b;\nc = AW'( ~hc);\nd = 17'(not_sum);\ne = ~x;\nf = (y)'(~z);\n"
+    assert [r.split(":")[0] for r in vivado_rules(text)] == ["line 1", "line 2", "line 5"]

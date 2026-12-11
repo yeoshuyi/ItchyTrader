@@ -42,14 +42,30 @@ _CALL_SELECT = re.compile(r"(?:\b[A-Za-z_]\w*|\$\w+)\s*\((?:[^;()]|\([^;()]*\))*
 _COMMENT = re.compile(r"//.*?$|/\*.*?\*/", re.S | re.M)
 
 
+# A bitwise complement inside a width cast, such as 17'(~x): the cast widens x before ~ applies,
+# so the added upper bits come out as ones. Neither tool warns; it broke two checksums.
+_CAST_NOT = re.compile(r"(?:\b\d+|\b[A-Za-z_]\w*|\))\s*'\(\s*~")
+
+
 def vivado_rules(text: str) -> list[str]:
-    """Constructs in `text` that Verilator accepts but Vivado rejects, one message per line."""
+    """Constructs in `text` that Vivado rejects, or that both tools take silently and get wrong,
+    one message per line."""
     code = _COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
-    return [
-        f"line {code.count(chr(10), 0, m.start()) + 1}: select on a function call "
-        f"({m.group().strip()}); assign the result to a variable first"
+
+    def line(m: re.Match[str]) -> int:
+        return code.count(chr(10), 0, m.start()) + 1
+
+    found = [
+        f"line {line(m)}: select on a function call ({m.group().strip()}); "
+        "assign the result to a variable first"
         for m in _CALL_SELECT.finditer(code)
     ]
+    found += [
+        f"line {line(m)}: complement inside a width cast ({m.group().strip()}); the cast widens "
+        "first, so the new upper bits come out as ones: complement at the operand's width first"
+        for m in _CAST_NOT.finditer(code)
+    ]
+    return sorted(found, key=lambda f: int(f.split(":")[0].split()[1]))
 
 
 def lint(module: Path) -> tuple[Path, int, str]:

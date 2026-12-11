@@ -1,5 +1,8 @@
-"""Models of the line-side classifier for the testbenches: header fields of a frame, how the packed
-`line_pkg` structs are laid out, and which sinks a table sends a frame to."""
+"""The card's receive classifier, modelled: the header fields it reads from a frame, how a match
+table entry compares them, and which sinks a table sends a frame to.
+
+The NIC driver writes entries in this form, the mock card routes with it and the testbenches check
+the RTL against it. `pack` gives the layout of the packed `line_pkg` structs the RTL holds."""
 
 from __future__ import annotations
 

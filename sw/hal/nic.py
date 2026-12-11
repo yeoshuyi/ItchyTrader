@@ -1,0 +1,307 @@
+"""The two-port NIC from the host: identity, link status, counters, the match table and the frame
+rings, over any `CsrBus` (docs/nic.md).
+
+The host owns two ring indices per port, `tx_head` and `rx_tail`. `Nic` starts from the values the
+card holds, so a restarted host carries on where the last one stopped. Only one `Nic` may drive a
+card at a time.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import IntEnum
+
+from sw.hal.csr import WORD_BYTES, CsrBlock, CsrBus
+from sw.hal.match import Entry, Fields, Key
+from sw.hal.regmaps.nic import BLOCK
+
+PORTS = 2
+SLOTS = 64
+SLOT_BYTES = 2048  # one frame per slot, without its FCS
+DATA_WORD_BYTES = 8  # a ring data word; the host moves it as two 32-bit lanes
+HEADER_BYTES = 16
+INDEX_WRAP = 2 * SLOTS  # ring indices count frames modulo this, so full and empty differ
+WINDOW_BYTES = 0x20000
+ENTRIES_PER_PORT = 4
+HOST_SINK, HOT_SINK = 0, 1  # match table sink bits
+NEAR_END_PMA = 2  # ctrl.sfpN_loopback value
+
+
+class NicError(RuntimeError):
+    """The card is not a NIC, or answered with something a NIC never sends."""
+
+
+class Ring(IntEnum):
+    RX_DATA = 1
+    RX_HEADER = 2
+    TX_DATA = 3
+    TX_HEADER = 4
+
+
+def window(port: int, ring: Ring) -> int:
+    """Byte address of a port's ring window."""
+    if not 0 <= port < PORTS:
+        raise IndexError(f"port {port}: the NIC has {PORTS}")
+    return (ring + 4 * port) * WINDOW_BYTES
+
+
+def ring_used(head: int, tail: int) -> int:
+    """Frames between two ring indices."""
+    return (head - tail) % INDEX_WRAP
+
+
+@dataclass(frozen=True)
+class FrameHeader:
+    """A ring slot's 128-bit header."""
+
+    length: int  # bytes, without the FCS
+    bad: bool = False  # received: bad FCS, or cut short
+    poison: bool = False  # to send: send with a bad FCS
+    port: int = 0  # received: the cage it came from
+    ts_sof: int = 0  # received: when its start block arrived, in 161.13 MHz cycles
+
+    def pack(self) -> int:
+        return (
+            self.length
+            | int(self.bad) << 16
+            | int(self.poison) << 17
+            | self.port << 18
+            | self.ts_sof << 64
+        )
+
+    @classmethod
+    def unpack(cls, value: int) -> FrameHeader:
+        return cls(
+            length=value & 0xFFFF,
+            bad=bool(value >> 16 & 1),
+            poison=bool(value >> 17 & 1),
+            port=value >> 18 & 0x3,
+            ts_sof=value >> 64 & ((1 << 64) - 1),
+        )
+
+
+def words_to_int(words: Sequence[int]) -> int:
+    """32-bit lanes, lowest first, as one integer."""
+    return sum(w << (32 * i) for i, w in enumerate(words))
+
+
+def int_to_words(value: int, count: int) -> list[int]:
+    return [value >> (32 * i) & 0xFFFFFFFF for i in range(count)]
+
+
+def bytes_to_words(data: bytes) -> list[int]:
+    """Frame bytes as the 32-bit lanes of whole data words, zero-padded."""
+    padded = data.ljust(-(-len(data) // DATA_WORD_BYTES) * DATA_WORD_BYTES, b"\0")
+    return [int.from_bytes(padded[i : i + 4], "little") for i in range(0, len(padded), 4)]
+
+
+def words_to_bytes(words: Sequence[int], length: int) -> bytes:
+    return b"".join(w.to_bytes(4, "little") for w in words)[:length]
+
+
+def lanes_for(length: int) -> int:
+    """32-bit lanes holding `length` bytes in whole data words."""
+    return -(-length // DATA_WORD_BYTES) * (DATA_WORD_BYTES // WORD_BYTES)
+
+
+@dataclass(frozen=True)
+class RxFrame:
+    data: bytes
+    port: int
+    bad: bool
+    ts_sof: int
+
+
+@dataclass(frozen=True)
+class LinkStatus:
+    qpll0_lock: bool
+    tx_done: bool
+    rx_done: bool
+    block_lock: tuple[bool, bool]
+    power_good: tuple[bool, bool]
+    mod_abs: tuple[bool, bool]
+    los: tuple[bool, bool]
+    tx_fault: tuple[bool, bool]
+    cdc_overflow: tuple[bool, bool]
+    demux_overflow: tuple[bool, bool]
+
+    def up(self, port: int) -> bool:
+        """The port's receiver has block lock with the transceivers out of reset."""
+        return self.qpll0_lock and self.tx_done and self.rx_done and self.block_lock[port]
+
+
+@dataclass(frozen=True)
+class PortCounters:
+    rx_drops: int
+    rx_oversize: int
+    tx_bad: int
+    preemptions: int
+
+
+def _pair(word: int, lsb: int) -> tuple[bool, bool]:
+    return bool(word >> lsb & 1), bool(word >> (lsb + 1) & 1)
+
+
+def read_match_table(regs: CsrBlock, port: int) -> list[Entry]:
+    """A port's match table, read from the NIC's register block."""
+    out = []
+    for i in range(ENTRIES_PER_PORT):
+        e = ENTRIES_PER_PORT * port + i
+        value, mask = (
+            Fields(
+                dst_mac=regs.read(f"{p}_mac_lo", e) | (regs.read(f"{p}_mac_hi", e) & 0xFFFF) << 32,
+                ethertype=regs.read(f"{p}_mac_hi", e) >> 16,
+                ip_proto=regs.read(f"{p}_l4", e) & 0xFF,
+                dst_ip=regs.read(f"{p}_ip", e),
+                dst_port=regs.read(f"{p}_l4", e) >> 16,
+            )
+            for p in ("match", "mask")
+        )
+        ctrl = regs.read("match_ctrl", e)
+        out.append(Entry(Key(value, mask, bool(ctrl & 1)), ctrl >> 8 & 0x3, bool(ctrl >> 1 & 1)))
+    return out
+
+
+class Nic:
+    def __init__(self, bus: CsrBus) -> None:
+        self.bus = bus
+        self.regs = CsrBlock(bus, BLOCK)
+        ident = self.regs.read("id"), self.regs.read("design")
+        want = BLOCK.register("id").reset, BLOCK.register("design").reset
+        if ident != want:
+            raise NicError(f"not a NIC: id {ident[0]:#010x}, design {ident[1]:#010x}")
+        self.version = self.regs.read("version")
+        if self.version >> 16 != BLOCK.register("version").reset >> 16:
+            raise NicError(f"register map version {self.version:#010x} is not supported")
+        self._tx_head = [self.regs.read("tx_head", p) for p in range(PORTS)]
+        self._rx_tail = [self.regs.read("rx_tail", p) for p in range(PORTS)]
+
+    # Control and status
+
+    def link(self) -> LinkStatus:
+        s = self.regs.read("status")
+        return LinkStatus(
+            qpll0_lock=bool(s & 1),
+            tx_done=bool(s >> 1 & 1),
+            rx_done=bool(s >> 2 & 1),
+            block_lock=_pair(s, 4),
+            power_good=_pair(s, 8),
+            mod_abs=_pair(s, 12),
+            los=_pair(s, 14),
+            tx_fault=_pair(s, 16),
+            cdc_overflow=_pair(s, 18),
+            demux_overflow=_pair(s, 20),
+        )
+
+    def clear_overflows(self) -> None:
+        self.regs.update("status", cdc_overflow=0b11, demux_overflow=0b11)
+
+    def reset_transceivers(self) -> None:
+        self.regs.update("ctrl", gt_reset=1)
+        self.regs.update("ctrl", gt_reset=0)
+
+    def set_loopback(self, port: int, mode: int) -> None:
+        """Transceiver loopback: 0 normal, 2 near-end PMA, 4 far-end PMA."""
+        self.regs.update("ctrl", **{f"sfp{port}_loopback": mode})
+
+    def set_preempt(self, enabled: bool) -> None:
+        self.regs.update("ctrl", preempt_en=int(enabled))
+
+    def counters(self, port: int) -> PortCounters:
+        return PortCounters(
+            rx_drops=self.regs.read("rx_drops", port),
+            rx_oversize=self.regs.read("rx_oversize", port),
+            tx_bad=self.regs.read("tx_bad", port),
+            preemptions=self.regs.read("preemptions", port),
+        )
+
+    # Match table
+
+    def set_match(self, port: int, index: int, entry: Entry | None) -> None:
+        """Entry `index` of the port's table, or disable it with None.
+
+        The entry is disabled while its fields change, so a frame never meets half of each.
+        """
+        if not 0 <= index < ENTRIES_PER_PORT:
+            raise IndexError(f"entry {index}: each port has {ENTRIES_PER_PORT}")
+        e = ENTRIES_PER_PORT * port + index
+        self.regs.write("match_ctrl", 0, e)
+        if entry is None:
+            return
+        for prefix, fields in (("match", entry.key.value), ("mask", entry.key.mask)):
+            self.regs.write(f"{prefix}_mac_lo", fields.dst_mac & 0xFFFFFFFF, e)
+            self.regs.write(f"{prefix}_mac_hi", fields.dst_mac >> 32 | fields.ethertype << 16, e)
+            self.regs.write(f"{prefix}_ip", fields.dst_ip, e)
+            self.regs.write(f"{prefix}_l4", fields.ip_proto | fields.dst_port << 16, e)
+        ctrl = BLOCK.register("match_ctrl")
+        word = ctrl.field("enable").put(0, int(entry.key.enable))
+        word = ctrl.field("mirror").put(word, int(entry.mirror))
+        self.regs.write("match_ctrl", ctrl.field("sinks").put(word, entry.sinks), e)
+
+    def match_table(self, port: int) -> list[Entry]:
+        """The port's table as the card holds it."""
+        return read_match_table(self.regs, port)
+
+    # Frames
+
+    def tx_free(self, port: int) -> int:
+        """Transmit slots free now."""
+        return SLOTS - ring_used(self._tx_head[port], self.regs.read("tx_tail", port))
+
+    def send(self, port: int, frames: Sequence[bytes], poison: bool = False) -> int:
+        """Queue frames on the port, as many as there are free slots, and hand them over with one
+        index write. Returns how many were queued; the rest are for the caller to retry."""
+        for frame in frames:
+            if not 0 < len(frame) <= SLOT_BYTES:
+                raise ValueError(f"a frame of {len(frame)} bytes does not fit a slot")
+        count = min(len(frames), self.tx_free(port))
+        head = self._tx_head[port]
+        for frame in frames[:count]:
+            slot = head % SLOTS
+            self.bus.write_words(
+                window(port, Ring.TX_DATA) + slot * SLOT_BYTES, bytes_to_words(frame)
+            )
+            header = FrameHeader(len(frame), poison=poison).pack()
+            self.bus.write_words(
+                window(port, Ring.TX_HEADER) + slot * HEADER_BYTES,
+                int_to_words(header, HEADER_BYTES // WORD_BYTES),
+            )
+            head = (head + 1) % INDEX_WRAP
+        if count:
+            self._tx_head[port] = head
+            self.regs.write("tx_head", head, port)
+        return count
+
+    def rx_waiting(self, port: int) -> int:
+        return ring_used(self.regs.read("rx_head", port), self._rx_tail[port])
+
+    def receive(self, port: int, limit: int = SLOTS) -> list[RxFrame]:
+        """Up to `limit` frames waiting in the port's receive ring, oldest first; their slots are
+        handed back with one index write."""
+        tail = self._rx_tail[port]
+        count = min(limit, ring_used(self.regs.read("rx_head", port), tail))
+        out = []
+        for _ in range(count):
+            slot = tail % SLOTS
+            header = FrameHeader.unpack(
+                words_to_int(
+                    self.bus.read_words(
+                        window(port, Ring.RX_HEADER) + slot * HEADER_BYTES,
+                        HEADER_BYTES // WORD_BYTES,
+                    )
+                )
+            )
+            if header.length > SLOT_BYTES or header.port != port:
+                raise NicError(f"port {port} slot {slot}: impossible header {header}")
+            words = self.bus.read_words(
+                window(port, Ring.RX_DATA) + slot * SLOT_BYTES, lanes_for(header.length)
+            )
+            out.append(
+                RxFrame(words_to_bytes(words, header.length), port, header.bad, header.ts_sof)
+            )
+            tail = (tail + 1) % INDEX_WRAP
+        if count:
+            self._rx_tail[port] = tail
+            self.regs.write("rx_tail", tail, port)
+        return out

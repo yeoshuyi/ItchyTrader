@@ -9,8 +9,8 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge, Timer
 
+from sw.hal.match import Entry, Fields, Key, pack_table, route
 from tb.lib.frames import FEED_GROUP, FEED_PORT, beats, feed_frame, mixed
-from tb.lib.line import Entry, Fields, Key, pack_table, route
 from tb.runner import run
 
 ENTRIES, SINKS, HOST = 6, 4, 0

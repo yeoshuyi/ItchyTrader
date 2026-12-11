@@ -9,8 +9,8 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge, Timer
 
+from sw.hal.match import parse
 from tb.lib.frames import beats, mixed
-from tb.lib.line import parse
 from tb.runner import run
 
 

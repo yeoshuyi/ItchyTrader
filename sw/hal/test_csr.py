@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from sw.hal.csr import Access, Block, CsrBlock, Field, Register
+from sw.hal.csr import Access, Block, CsrBlock, Field, Register, WordBus
 
 CTRL = Register(
     name="ctrl",
@@ -24,7 +24,7 @@ COUNT = Register("count", 0x20, (Field("value", 0, 32, Access.RO),), count=2, st
 BLOCK = Block("demo", 8, (CTRL, KICK, COUNT))
 
 
-class FakeBus:
+class FakeBus(WordBus):
     def __init__(self) -> None:
         self.words: dict[int, int] = {}
         self.writes: list[tuple[int, int]] = []
@@ -92,3 +92,11 @@ def test_update_of_a_strobed_register_needs_its_write_only_field() -> None:
     assert bus.writes == [], "nothing written"
     regs.update("kick", go=1)
     assert bus.writes[-1] == (0x14, 0x8000_0002), "mode kept, go written"
+
+
+def test_word_bus_moves_a_run_in_ascending_address_order() -> None:
+    bus = FakeBus()
+    bus.write_words(0x100, [1, 2, 3])
+    assert bus.writes == [(0x100, 1), (0x104, 2), (0x108, 3)]
+    assert bus.read_words(0x104, 2) == [2, 3]
+    assert bus.read_words(0x100, 0) == []

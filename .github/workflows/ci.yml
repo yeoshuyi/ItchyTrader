@@ -20,7 +20,7 @@ jobs:
       - name: Install tools
         run: |
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends git make python3 libpython3-dev ca-certificates curl >/dev/null
+          apt-get install -y -qq --no-install-recommends git make python3 libpython3-dev ca-certificates curl tcl >/dev/null
       - uses: actions/checkout@v5
         with:
           submodules: true

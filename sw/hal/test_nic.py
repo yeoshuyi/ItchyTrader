@@ -1,0 +1,226 @@
+"""Tests of the NIC driver against the mock card."""
+
+from __future__ import annotations
+
+import pytest
+
+from sw.hal.csr import BusError, WordBus
+from sw.hal.match import Entry, Fields, Key
+from sw.hal.mock_nic import MockNic, SentFrame
+from sw.hal.nic import (
+    HEADER_BYTES,
+    INDEX_WRAP,
+    NEAR_END_PMA,
+    SLOT_BYTES,
+    SLOTS,
+    FrameHeader,
+    Nic,
+    NicError,
+    Ring,
+    window,
+)
+from sw.pktio import udp
+
+FEED = udp.Datagram(
+    src_mac=bytes.fromhex("020000000001"),
+    dst_mac=udp.multicast_mac("239.129.2.3"),
+    src_ip="10.0.0.1",
+    dst_ip="239.129.2.3",
+    src_port=50000,
+    dst_port=31001,
+    payload=b"feed" * 10,
+)
+FEED_ENTRY = Entry(
+    Key(Fields(ip_proto=17, dst_port=31001), Fields(ip_proto=0xFF, dst_port=0xFFFF)),
+    sinks=0b10,
+)
+
+
+def frame(n: int, length: int = 64) -> bytes:
+    return bytes([n & 0xFF, n >> 8 & 0xFF]) + bytes((n + i) & 0xFF for i in range(length - 2))
+
+
+def test_header_round_trip() -> None:
+    h = FrameHeader(length=1514, bad=True, poison=True, port=1, ts_sof=(1 << 64) - 3)
+    assert FrameHeader.unpack(h.pack()) == h
+    assert FrameHeader(60, port=1).pack() == 60 | 1 << 18
+
+
+def test_a_bus_that_is_not_a_nic_is_refused() -> None:
+    class Zeros(WordBus):
+        def read32(self, address: int) -> int:
+            return 0
+
+        def write32(self, address: int, value: int) -> None:
+            raise AssertionError("nothing may be written to an unknown card")
+
+    with pytest.raises(NicError, match="not a NIC"):
+        Nic(Zeros())
+
+
+def test_near_end_loopback_returns_frames_intact_and_in_order() -> None:
+    card = MockNic()
+    nic = Nic(card)
+    nic.set_loopback(1, NEAR_END_PMA)
+    frames = [frame(i, 60 + i * 37 % 1400) for i in range(10)]
+    assert nic.send(1, frames) == 10
+    got = nic.receive(1)
+    assert [f.data for f in got] == frames
+    assert all(f.port == 1 and not f.bad for f in got)
+    stamps = [f.ts_sof for f in got]
+    assert stamps == sorted(stamps) and len(set(stamps)) == 10, "start times rise"
+    assert nic.receive(1) == [] and nic.rx_waiting(1) == 0
+
+
+def test_cable_and_poison() -> None:
+    card = MockNic()
+    card.cable = {0: 1, 1: 0}
+    nic = Nic(card)
+    assert nic.send(0, [frame(1)], poison=True) == 1
+    (got,) = nic.receive(1)
+    assert got.data == frame(1) and got.bad, "a poisoned frame arrives with a bad FCS"
+    assert nic.receive(0) == []
+
+
+def test_without_loopback_frames_go_to_the_wire() -> None:
+    card = MockNic()
+    nic = Nic(card)
+    nic.send(0, [frame(1), frame(2)])
+    assert card.wire[0] == [SentFrame(frame(1), False), SentFrame(frame(2), False)]
+
+
+def test_indices_wrap_through_many_rings() -> None:
+    card = MockNic()
+    nic = Nic(card)
+    nic.set_loopback(0, NEAR_END_PMA)
+    sent, got = [], []
+    for batch in range(9):  # 9 x 50 frames: the indices wrap at 128 three times
+        frames = [frame(50 * batch + i, 60 + i) for i in range(50)]
+        assert nic.send(0, frames) == 50
+        sent += frames
+        got += [f.data for f in nic.receive(0)]
+    assert got == sent
+    assert nic.regs.read("rx_tail", 0) == len(sent) % INDEX_WRAP
+
+
+def test_a_full_receive_ring_drops_and_counts() -> None:
+    card = MockNic()
+    nic = Nic(card)
+    for i in range(SLOTS + 6):
+        card.arrive(0, frame(i))
+    assert nic.rx_waiting(0) == SLOTS
+    assert nic.counters(0).rx_drops == 6
+    assert [f.data for f in nic.receive(0, limit=10)] == [frame(i) for i in range(10)]
+    card.arrive(0, frame(999))
+    rest = nic.receive(0)
+    assert [f.data for f in rest] == [frame(i) for i in range(10, SLOTS)] + [frame(999)]
+
+
+def test_oversize_frames_are_dropped_and_counted() -> None:
+    card = MockNic()
+    nic = Nic(card)
+    card.arrive(0, frame(1, SLOT_BYTES + 1))
+    card.arrive(0, frame(2, SLOT_BYTES))
+    assert [len(f.data) for f in nic.receive(0)] == [SLOT_BYTES]
+    assert nic.counters(0).rx_oversize == 1
+
+
+def test_send_refuses_frames_that_do_not_fit_a_slot() -> None:
+    nic = Nic(MockNic())
+    for bad in (b"", frame(0, SLOT_BYTES + 1)):
+        with pytest.raises(ValueError, match="does not fit"):
+            nic.send(0, [bad])
+
+
+def test_a_bad_length_slot_is_skipped_and_counted() -> None:
+    card = MockNic()
+    nic = Nic(card)
+    card.write_words(window(0, Ring.TX_HEADER), [0, 0, 0, 0])  # length 0
+    nic.regs.write("tx_head", 1, 0)
+    assert card.wire[0] == [] and nic.counters(0).tx_bad == 1
+    assert nic.regs.read("tx_tail", 0) == 1
+
+
+def test_a_new_driver_carries_on_from_the_card_indices() -> None:
+    card = MockNic()
+    first = Nic(card)
+    first.set_loopback(0, NEAR_END_PMA)
+    first.send(0, [frame(i) for i in range(5)])
+    assert [f.data for f in first.receive(0, limit=2)] == [frame(0), frame(1)]
+    second = Nic(card)
+    assert [f.data for f in second.receive(0)] == [frame(i) for i in range(2, 5)]
+    second.send(0, [frame(9)])
+    assert [f.data for f in second.receive(0)] == [frame(9)]
+
+
+def test_match_table_round_trip_and_routing() -> None:
+    card = MockNic()
+    nic = Nic(card)
+    mac = Entry(
+        Key(Fields(dst_mac=0x0200_0000_00AA, ethertype=0x88B5), Fields(dst_mac=(1 << 48) - 1)),
+        sinks=0b11,
+        mirror=True,
+    )
+    nic.set_match(1, 0, FEED_ENTRY)
+    nic.set_match(1, 2, mac)
+    table = nic.match_table(1)
+    assert table[0] == FEED_ENTRY and table[2] == mac
+    assert not table[1].key.enable and not table[3].key.enable
+    assert all(not e.key.enable for e in nic.match_table(0)), "port 0's table is separate"
+
+    feed = udp.build(FEED)
+    card.arrive(1, feed)
+    card.arrive(0, feed)
+    assert card.hot[1] == [feed] and nic.receive(1) == [], "market data to the hot path only"
+    assert len(nic.receive(0)) == 1, "port 0 has no entry: everything to the host"
+
+    nic.set_match(1, 0, Entry(FEED_ENTRY.key, sinks=0b10, mirror=True))
+    card.arrive(1, feed)
+    assert len(card.hot[1]) == 2 and [f.data for f in nic.receive(1)] == [feed], "mirrored"
+
+    nic.set_match(1, 0, None)
+    assert not nic.match_table(1)[0].key.enable
+    card.arrive(1, feed)
+    assert len(card.hot[1]) == 2 and len(nic.receive(1)) == 1
+
+
+def test_link_status_and_controls() -> None:
+    card = MockNic()
+    nic = Nic(card)
+    assert nic.link().up(0) and nic.link().up(1)
+    card.block_lock[1] = False
+    link = nic.link()
+    assert link.up(0) and not link.up(1)
+    card.arrive(1, frame(1))
+    assert nic.rx_waiting(1) == 0, "no lock, no frames"
+
+    ctrl = nic.regs.block.register("ctrl")
+    assert ctrl.field("preempt_en").get(nic.regs.read("ctrl")) == 1, "reset value"
+    nic.set_preempt(False)
+    nic.set_loopback(0, 4)
+    word = nic.regs.read("ctrl")
+    assert ctrl.field("preempt_en").get(word) == 0
+    assert ctrl.field("sfp0_loopback").get(word) == 4
+    nic.reset_transceivers()
+    assert ctrl.field("gt_reset").get(nic.regs.read("ctrl")) == 0, "reset pulsed, then released"
+    nic.clear_overflows()
+
+
+def test_bus_errors_match_the_address_map() -> None:
+    card = MockNic()
+    for address in (0x3FC, window(0, Ring.RX_HEADER) + SLOTS * HEADER_BYTES, 9 * 0x20000, 0x2):
+        with pytest.raises(BusError):
+            card.read32(address)
+    assert card.read32(0x400) == card.read32(0), "the register block repeats through its window"
+    assert card.read32(window(0, Ring.TX_DATA)) == 0, "transmit rings read 0"
+
+
+def test_a_held_port_fills_its_transmit_ring() -> None:
+    card = MockNic()
+    nic = Nic(card)
+    card.hold_tx[0] = True
+    assert nic.send(0, [frame(i) for i in range(SLOTS + 5)]) == SLOTS
+    assert nic.tx_free(0) == 0 and nic.send(0, [frame(0)]) == 0
+    card.release_tx(0)
+    assert [f.data for f in card.wire[0]] == [frame(i) for i in range(SLOTS)]
+    assert nic.tx_free(0) == SLOTS

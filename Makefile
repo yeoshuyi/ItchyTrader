@@ -16,7 +16,7 @@ SIM_DIRS := $(wildcard tb)
 SW_DIRS := $(wildcard sw tools)
 
 .PHONY: help venv lint lint-py lint-sh lint-sv tb-map gen gen-check sim test-sw hw-scan ooc \
-	eth-ll-bit hw-eth-ll hw-eth-ll-latency nic-bit
+	eth-ll-bit hw-eth-ll hw-eth-ll-latency nic-bit nic-tap
 
 help:
 	@echo "make venv          create .venv with the simulation and dev tools (uv sync)"
@@ -31,6 +31,7 @@ help:
 	@echo "make hw-eth-ll     load it over JTAG and run the PMA loopback link test (~1 min)"
 	@echo "make hw-eth-ll-latency  measure loop latency on the board (RESETS=20, ~2 min)"
 	@echo "make nic-bit       build the two-port NIC bitstream (SYNC_STAGES, GT_BYPASS as above)"
+	@echo "make nic-tap       load the NIC over JTAG and bridge its ports to TAP devices itchy0/1"
 	@echo "Variables: JTAG_SERIAL=$(or $(JTAG_SERIAL),<auto>)  SYNC_STAGES=$(SYNC_STAGES)  GT_BYPASS=$(GT_BYPASS)"
 	@echo "           VIVADO_SETTINGS=$(VIVADO_SETTINGS)"
 
@@ -98,6 +99,9 @@ nic-bit:
 	@cd $(NIC_OUT) && $(VIVADO_BATCH) -source $(CURDIR)/scripts/build_nic.tcl \
 		-tclargs . $(SYNC_STAGES) $(GT_BYPASS) > vivado.out 2>&1; status=$$?; \
 		grep -E '^(BSP|NIC-BUILD|ERROR|CRITICAL)' vivado.out; exit $$status
+
+nic-tap:
+	$(PYTHON) -m sw.pktio.tap --serial "$(JTAG_SERIAL)" --bitstream $(NIC_OUT)/top_nic.bit
 
 hw-eth-ll:
 	@$(VIVADO_BATCH) -source $(CURDIR)/tests/hw/eth_ll.tcl -tclargs $(ETH_LL_OUT)/top_eth_ll.bit 2>&1 \

@@ -81,3 +81,36 @@ bytes into the payload.
 - Runs cover MoldUDP64's layout and two others: a 1-byte length after 16 bytes, and a 4-byte length
   after 24.
 - `make ooc MOD=msg_framer` meets timing at 161.13 MHz.
+
+## Field taps
+
+`byte_tap_field` latches one field of up to 8 bytes as its bytes go by. `byte_tap` holds N of them
+with a table of offset sets.
+
+**The input** is the frame as 8-byte blocks, each with the frame index of its lane 0. It can be
+the aligned stream (index 8k) or the deframer's early view, where a frame that starts in lane 4
+has lane 0 at 8k − 4. The taps work on either, at any alignment.
+
+**Arming.**
+- A tap is armed with the frame position of the field's first byte.
+- It keeps the last two blocks it saw, so the field's bytes may be in the block on the bus, the
+  block before it, or still to come. A capture completes even if no block follows, at the end of a
+  frame.
+- `valid` pulses with the value (first byte most significant) the cycle after the block holding
+  the last byte.
+- If a byte went by more than a block before the arm, `missed` pulses instead.
+
+**Offset sets.** `byte_tap` takes a message reference: its start, its length and a selector, which
+the protocol wrapper derives from the message type. Every field in the selected set that fits inside
+the message is armed at its offset, and `present` says which. A new reference cancels whatever the
+previous message left unfinished, so a field's `valid` always belongs to the latest message. The
+tables (`WIDTHS`, `OFFS`) are packed parameters with room for 16 fields in 16 sets, for a generator
+to fill from `proto/*.yaml`.
+
+**Tests.**
+- Frames arrive as aligned blocks, or the early view with a lane-0 or lane-4 start, with gaps.
+- Each field is armed while its bytes are still to come, on the bus, a block late, after the frame
+  has ended, or too late.
+- The tap model (`tb/lib/taps.py`) gives the exact cycle of each `valid` or `missed`.
+- The `byte_tap` test uses an ITCH-shaped table: four fields in three layouts, a selector past the
+  table, lengths that cut fields off, and up to three messages per frame.

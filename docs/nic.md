@@ -68,8 +68,8 @@ longer than 2 KB is dropped and counted in `rx_oversize[p]`.
 The frame goes out with no gap inside it. `tx_tail[p]` shows when its slot is free again. A slot
 with a length of 0, or more than 2 KB, is skipped and counted in `tx_bad[p]`.
 
-`tb/lib/nic.py` does exactly this over AXI-Lite. `tb/nic/test_nic_core.py` uses it for a pcap round
-trip between the two cages.
+`sw/hal/nic.py` does exactly this over any bus ([host.md](host.md)). `tb/nic/test_nic_core.py` runs it
+against the RTL for a pcap round trip between the two cages.
 
 ## Match table
 

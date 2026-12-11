@@ -140,6 +140,8 @@ untracked `local.mk` (`JTAG_SERIAL := <serial>`; `make hw-scan` lists the cables
 make eth-ll-bit              # bring-up bitstream, low-latency MAC/PCS on both cages (~10 min)
 make hw-eth-ll               # load it and run the link test in transceiver loopback (~1 min)
 make hw-eth-ll-latency       # measure the loop latency through the transceivers (~2 min)
+make nic-bit                 # the two-port NIC
+make nic-tap                 # load it and bridge its ports to Linux interfaces (docs/host.md)
 ```
 
 The default build bypasses the transceiver buffers and uses the one-flop synchroniser.
@@ -171,9 +173,9 @@ constraints/     timing constraints on top of the BSP board files
 ip/              transceiver wizard configurations
 scripts/         Vivado build and timing scripts
 tests/hw/        board tests, run over JTAG
-sw/hal/          host register access and the generated register maps
+sw/hal/          the NIC driver, register access, bus backends (JTAG, simulation, mock card)
 sw/proto/        protocol field model, generated field tables, MoldUDP64/ITCH/SoupBinTCP/OUCH codecs
-sw/pktio/        pcap files and Ethernet/IPv4/UDP framing
+sw/pktio/        raw frames per port, the TAP bridge, pcap files, Ethernet/IPv4/UDP framing
 sw/book/         host order book built from the ITCH feed
 tools/           register and protocol generators, synthetic SGX feed, SystemVerilog lint, test map
 docs/            design notes, latency budget, registers, hardware evidence
@@ -189,6 +191,7 @@ Every module `rtl/**/<name>.sv` has a `tb/**/test_<name>.py`; `make lint` fails 
 | [mac.md](docs/mac.md) | The BSP MAC/PCS baseline stage by stage, and the loop latency measured on the board |
 | [latency_budget.md](docs/latency_budget.md) | Tick-to-trade budget, where the cycles go, the speculation deadline, one-flop synchroniser MTBF |
 | [nic.md](docs/nic.md) | The two-port NIC: datapath, host address map, frame rings, match table |
+| [host.md](docs/host.md) | Host software: the bus backends, the NIC driver, the mock card, the TAP bridge |
 | [registers.md](docs/registers.md) | Register map format, the generator and access from Python |
 | [protocols.md](docs/protocols.md) | Protocol layouts, generated offsets and field tables, codecs, the synthetic feed |
 | [order_book.md](docs/order_book.md) | The host order book: why it lives on the host, sequencing, snapshots, updates for strategy logic |

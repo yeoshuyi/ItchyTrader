@@ -41,3 +41,43 @@ window never becomes valid.
 - The frames cover tags, IPv4 options with random bytes, fragments, bad checksums, UDP, TCP with
   options, ICMP, ARP and IPv6.
 - `make ooc MOD=hdr_parse_l2l4` synthesises it alone in Vivado and checks timing at 161.13 MHz.
+
+## Message framer
+
+`msg_framer` finds the messages in a payload of length-prefixed records as it streams. MoldUDP64
+has a 20-byte header, then a 2-byte length before each message. The framer marks every lane of the
+beat on the bus, in the same cycle:
+
+| Output | Meaning |
+|---|---|
+| `lane_msg` | The lane holds a message byte (not a length, the payload header or what follows) |
+| `lane_off` | Its offset in that message: 0 is the first byte, such as an ITCH message type |
+| `lane_idx` | The record's index in the payload |
+| `rec_valid`, `rec_start`, `rec_len`, `rec_idx` | Records whose length completed in this beat |
+
+A field tap can therefore latch a field by its offset in the message, at any alignment, with no
+extra cycle.
+
+**Lengths that land close together.** A length may begin in one beat and end in the next. Two may
+complete in one beat: a 5-byte ITCH Seconds message fits between them. A third in one beat needs two
+messages of 3 bytes or less, which no ITCH message is; it sets `error`, as does a record that runs
+past the payload. Framing then stops for that frame.
+
+**Timing.** The state is kept relative to the next beat:
+- how far ahead the next length starts;
+- where the payload and the current message end;
+- how many payload bytes are left after the next length.
+
+Each beat moves the first three back by its byte count; only a record changes the last. Within a
+beat the decode is small-number arithmetic, since a second length can only land after a message
+shorter than 16 bytes, and "runs past the payload" is one compare. The payload's offset is taken
+from the header parser a cycle after the UDP header ends, so the first length must come at least 16
+bytes into the payload.
+
+**Tests.**
+- 500 frames per run, with every payload alignment, gaps between beats, and frames cut mid-message.
+- Messages are often tiny, down to 0 bytes, so that two lengths often land in one beat and
+  sometimes three.
+- Runs cover MoldUDP64's layout and two others: a 1-byte length after 16 bytes, and a 4-byte length
+  after 24.
+- `make ooc MOD=msg_framer` meets timing at 161.13 MHz.

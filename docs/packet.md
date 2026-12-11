@@ -189,3 +189,29 @@ checksums change. The layout is set by packed parameters: field offsets (from by
   are stamped under random back-pressure. Every frame out must equal scapy's own rebuild, checksums
   included.
 - **A layout with fields at odd distances and odd widths,** checked against the Python checksum.
+
+## Template emitter
+
+`tpl_emit` streams a host-built frame from template RAM when the trigger fires. The order path
+sends this way: every byte of an order comes from a template, and only a few fields are stamped
+(R11).
+
+- **Templates:** `SLOTS` slots of `SLOT_WORDS` 64-bit words in block RAM, each with a length,
+  written by the host. A template must not be rewritten while it streams; a double-banked table
+  (`lut_banked`) will swap between frames later.
+- **Fire:** `fire` with a slot starts its frame. `tvalid` and word 0 come the next cycle, straight
+  from the block RAM's output register, which is the "fire and word 0 in one register" step of
+  the latency budget.
+- **Stream:** the words follow with no gap to `tlast`, as `line_mux` requires. On back-pressure the
+  RAM simply isn't read, so its output holds. `tkeep` on the last beat comes from the length.
+- **Stamp list:** up to four entries given with `fire` (offset, 1–8 bytes, value) are overwritten
+  as their bytes pass. The checksums over them are the caller's; `field_stamp` and `csum_incr`
+  exist for that.
+- **Refusals:** a fire while busy, or for a slot of length 0 or longer than a slot, is refused and
+  pulses `rejected`.
+
+**Tests.** Random templates, rewritten between frames and including lengths that must be refused.
+Fires with random stamp lists, some reaching past the frame's end, and fires while busy. The sink
+back-pressures at random. Every frame must be its template with the stamps applied, `tvalid` must
+come with word 0 exactly the cycle after the fire and stay high to `tlast`, and every refusal must
+pulse.

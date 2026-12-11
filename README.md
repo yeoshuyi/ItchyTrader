@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: MIT -->
 <div align="center">
 
-# ItchyTrader
+# SoupBinEngine
 
 **A speculative cut-through tick-to-trade engine for SGX derivatives on the Alibaba AS02MC04 SmartNIC**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg?style=flat-square)](LICENSE)
-[![ci](https://img.shields.io/github/actions/workflow/status/yeoshuyi/ItchyTrader/ci.yml?branch=main&label=ci&style=flat-square)](https://github.com/yeoshuyi/ItchyTrader/actions/workflows/ci.yml)
+[![ci](https://img.shields.io/github/actions/workflow/status/yeoshuyi/SoupBinEngine/ci.yml?branch=main&label=ci&style=flat-square)](https://github.com/yeoshuyi/SoupBinEngine/actions/workflows/ci.yml)
 [![10GBASE-R](https://img.shields.io/badge/ethernet-10GBASE--R-0A7BBB.svg?style=flat-square)](docs/mac.md)
 [![Part XCKU3P](https://img.shields.io/badge/part-XCKU3P--FFVB676-blue.svg?style=flat-square)](https://github.com/yeoshuyi/AS02MC04-BSP)
 [![Vivado 2025.1](https://img.shields.io/badge/Vivado-2025.1-ED1C24.svg?style=flat-square)](#usage)
@@ -21,7 +21,7 @@
 
 ## About
 
-ItchyTrader turns an AS02MC04 (an AMD Kintex UltraScale+ XCKU3P with two SFP28 cages) into a
+SoupBinEngine turns an AS02MC04 (an AMD Kintex UltraScale+ XCKU3P with two SFP28 cages) into a
 tick-to-trade engine for the SGX Titan derivatives platform:
 
 - **In:** Titan ITCH market data (MoldUDP64 over UDP multicast) on SFP0, 10GBASE-R.
@@ -67,7 +67,7 @@ Dashed stages are still to be built.
 | Transceiver buffer bypass and one-flop receive synchroniser (MTBF signed off) | ✅ | board |
 | Register generator: YAML to AXI4-Lite block, Python map and cocotb test | ✅ | simulation, board |
 | On-board latency meters, histograms and frame injector | ✅ | board |
-| Wire-to-wire latency on a cable self-loop | 🚧 | waiting for a DAC cable ([#11](https://github.com/yeoshuyi/ItchyTrader/issues/11)) |
+| Wire-to-wire latency on a cable self-loop | 🚧 | waiting for a DAC cable ([#11](https://github.com/yeoshuyi/SoupBinEngine/issues/11)) |
 | Protocol layouts (MoldUDP64, ITCH, SoupBinTCP, OUCH) generated into RTL offsets and Python tables | 🚧 | unit tests; layouts still to be checked against the SGX specifications |
 | Protocol codecs and a synthetic SGX market-data feed (gaps, duplicates, reordering) | ✅ | unit tests, cross-checked with scapy |
 | Host order book (market by order, every level, sequencing, snapshots), built from the copy of the feed the card forwards | 🚧 | unit tests against a reference on the synthetic feed; live feed needs the card on PCIe |
@@ -81,7 +81,7 @@ Dashed stages are still to be built.
 | PCIe (XDMA) host channel for the feed copy and logs at line rate | 📋 | |
 
 ✅ done · 🚧 in progress · 📋 planned.
-Work in progress is tracked in the [issues](https://github.com/yeoshuyi/ItchyTrader/issues).
+Work in progress is tracked in the [issues](https://github.com/yeoshuyi/SoupBinEngine/issues).
 
 ## Latency
 
@@ -118,8 +118,8 @@ included here as a submodule.
 **1. Set up.**
 
 ```bash
-git clone --recurse-submodules https://github.com/yeoshuyi/ItchyTrader.git
-cd ItchyTrader
+git clone --recurse-submodules https://github.com/yeoshuyi/SoupBinEngine.git
+cd SoupBinEngine
 make venv                    # Python tools, cocotb and the test dependencies in .venv
 make help                    # every target and variable
 ```
@@ -208,7 +208,7 @@ the SGX test environment only after a mock exchange, and never to production wit
 
 ## Acknowledgements
 
-ItchyTrader is the companion to the [AS02MC04 BSP](https://github.com/yeoshuyi/AS02MC04-BSP), by
+SoupBinEngine is the companion to the [AS02MC04 BSP](https://github.com/yeoshuyi/AS02MC04-BSP), by
 the same author. The BSP provides the board constraints, the build flow, the board-test helpers and
 the library modules used here, and the receive and transmit PCS stages started from its code. The
 BSP credits the community reverse-engineering of the board it draws on. The

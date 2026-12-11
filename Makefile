@@ -32,7 +32,7 @@ help:
 	@echo "make hw-eth-ll-latency  measure loop latency on the board (RESETS=20, ~2 min)"
 	@echo "make nic-bit       build the two-port NIC bitstream (SYNC_STAGES, GT_BYPASS as above)"
 	@echo "make nic-pcie-bit  the NIC with PCIe (XDMA) as the host channel"
-	@echo "make nic-tap       load the NIC over JTAG and bridge its ports to TAP devices itchy0/1"
+	@echo "make nic-tap       load the NIC over JTAG and bridge its ports to TAP devices sbe0/1"
 	@echo "make as02dma       build the BSP's PCIe driver library (for the PCIe host backend)"
 	@echo "Variables: JTAG_SERIAL=$(or $(JTAG_SERIAL),<auto>)  SYNC_STAGES=$(SYNC_STAGES)  GT_BYPASS=$(GT_BYPASS)"
 	@echo "           VIVADO_SETTINGS=$(VIVADO_SETTINGS)"

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Attribution
 
-ItchyTrader is built on the [AS02MC04 BSP](https://github.com/yeoshuyi/AS02MC04-BSP), by the same
+SoupBinEngine is built on the [AS02MC04 BSP](https://github.com/yeoshuyi/AS02MC04-BSP), by the same
 author and under the same MIT licence. This page lists:
 - what comes from the BSP;
 - the standards and specifications the design follows;
@@ -15,7 +15,7 @@ so lint and simulation can elaborate the board top.
 
 - **Repository:** [yeoshuyi/AS02MC04-BSP](https://github.com/yeoshuyi/AS02MC04-BSP), included as the
   `bsp/` submodule
-- **Author:** Yeo Shu Yi (also the author of ItchyTrader)
+- **Author:** Yeo Shu Yi (also the author of SoupBinEngine)
 - **Licence:** MIT
 
 **Used as it is**, through the submodule:

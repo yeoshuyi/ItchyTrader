@@ -100,9 +100,9 @@ arping, tcpdump and the kernel's TCP stack then work on the card's ports. Create
 once, owned by your user, so neither the bridge nor Vivado needs root:
 
 ```bash
-sudo ip tuntap add dev itchy0 mode tap user "$USER"
-sudo ip tuntap add dev itchy1 mode tap user "$USER"
-sudo ip link set itchy0 up && sudo ip link set itchy1 up
+sudo ip tuntap add dev sbe0 mode tap user "$USER"
+sudo ip tuntap add dev sbe1 mode tap user "$USER"
+sudo ip link set sbe0 up && sudo ip link set sbe1 up
 make nic-tap                         # load top_nic over JTAG and bridge both ports until Ctrl-C
 python -m sw.pktio.tap --mock        # the same, against the mock card with its ports cabled
 ```

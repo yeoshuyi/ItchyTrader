@@ -74,11 +74,10 @@ Dashed stages are still to be built.
 | Strategy rules: host logic arms the FPGA with instruments, limits and credits | 📋 | |
 | Two-port NIC: receive classifier, transmit mux with hot-path pre-emption, host frame rings over AXI-Lite | 🚧 | simulation (pcap round trip on both cages); builds in Vivado; board test needs the card in a slot |
 | PCIe host channel: XDMA Gen3 x8, BAR for registers, DMA bursts for the rings | 🚧 | simulation (pcap round trip with ring runs over DMA); builds in Vivado; needs the card in a slot |
-| L2–L4 header parsers for the hot path | 📋 | |
+| L2–L4 header parsers for the hot path: Ethernet with a VLAN tag, IPv4 with options and its checksum, UDP and TCP with options, one cycle after each header's last byte | ✅ | simulation (vs scapy); timing met out of context in Vivado |
 | TCP flow hand-off between the host and the card | 📋 | |
 | Feed handler: MoldUDP64 sequencing, ITCH field taps, Order Book ID CAM | 📋 | |
 | Order path: risk gate, order templates, speculative fire and poison | 📋 | |
-| PCIe (XDMA) host channel for the feed copy and logs at line rate | 📋 | |
 
 ✅ done · 🚧 in progress · 📋 planned.
 Work in progress is tracked in the [issues](https://github.com/yeoshuyi/SoupBinEngine/issues).
@@ -162,6 +161,7 @@ rtl/
   l0_eth/        low-latency 10GBASE-R MAC/PCS, receive and transmit
   l1_line/       line side: frame timestamps, receive classifier, transmit mux and pre-emption
   l1_host/       host frame rings, receive and transmit
+  l2_pkt/        packet helpers for the hot path: cut-through header parsers
   l3_infra/      AXI4-Lite front ends, FIFOs, rings, event log, latency probes, timestamps
   nic/           the two-port NIC: one cage's datapath, and both cages behind the host map
   common/        shared packages
@@ -194,6 +194,7 @@ Every module `rtl/**/<name>.sv` has a `tb/**/test_<name>.py`; `make lint` fails 
 | [latency_budget.md](docs/latency_budget.md) | Tick-to-trade budget, where the cycles go, the speculation deadline, one-flop synchroniser MTBF |
 | [nic.md](docs/nic.md) | The two-port NIC: datapath, host channels (JTAG, PCIe), address map, frame rings, resets, match table |
 | [host.md](docs/host.md) | Host software: the bus backends, the NIC driver, the mock card, the TAP bridge |
+| [packet.md](docs/packet.md) | Packet helpers for the hot path: the cut-through header parsers |
 | [registers.md](docs/registers.md) | Register map format, the generator and access from Python |
 | [protocols.md](docs/protocols.md) | Protocol layouts, generated offsets and field tables, codecs, the synthetic feed |
 | [order_book.md](docs/order_book.md) | The host order book: why it lives on the host, sequencing, snapshots, updates for strategy logic |
